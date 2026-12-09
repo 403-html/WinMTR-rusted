@@ -6,6 +6,10 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-09
+
+First features beyond WinMTR v0.92, all requested for WinMTR over the years.
+
 ### Added
 - IPv6 tracing over ICMPv6 (`Icmp6SendEcho2`), still without administrator rights.
   IPv6 addresses can be typed as the host.
@@ -17,7 +21,7 @@ and are independent of upstream WinMTR's version numbers; see
 - `WinMTR-cli.exe`, a command-line report: `WinMTR-cli -c 10 example.com` traces the
   host 10 times per hop and prints the same text table as Copy Text, then exits
   (exit code 0 report printed, 1 host could not be traced, 2 bad usage). Takes the
-  window's options (`-i`, `-s`, `-n`, `-4`, `-6`) but not its saved settings.
+  window's options (`-i`, `-s`, `-n`, `-4`, `-6`, `-z`) but not its saved settings.
 - AS numbers per hop: Options "Show AS numbers", or `-z`/`--aslookup` as in mtr. Hops
   show as `AS13335 one.one.one.one`; Host properties adds the network owner. Uses DNS
   TXT queries to Team Cymru's IP-to-ASN service through the Windows resolver, no extra
@@ -45,5 +49,6 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/403-html/WinMTR-rusted/releases/tag/v1.0.0
