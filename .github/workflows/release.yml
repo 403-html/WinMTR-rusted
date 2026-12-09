@@ -2,6 +2,12 @@ name: Release
 
 # Push a tag vX.Y.Z (matching the workspace version in Cargo.toml) to publish
 # a GitHub release with 64-bit, 32-bit and ARM64 builds, like upstream's zip.
+#
+# Code signing (docs/CODE_SIGNING.md): when the repository variable
+# SIGNPATH_ORGANIZATION_ID is set, the `sign` job sends all three exes to
+# SignPath in one request, which waits for manual approval there (and in the
+# `release-signing` environment, if it has required reviewers). Without the
+# variable the job is skipped and the release is published unsigned.
 on:
   push:
     tags: ["v*.*.*"]
@@ -22,7 +28,7 @@ jobs:
           - target: aarch64-pc-windows-msvc
             folder: WinMTR-ARM64
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Tag must match Cargo.toml version
         shell: bash
         run: |
@@ -41,18 +47,65 @@ jobs:
         run: |
           mkdir -p "dist/${{ matrix.folder }}"
           cp "target/${{ matrix.target }}/release/WinMTR.exe" README.md LICENSE NOTICE "dist/${{ matrix.folder }}/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.folder }}
           path: dist/
 
-  publish:
+  sign:
     needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: unsigned
+          merge-multiple: true
+      # One artifact (a zip with WinMTR-64/32/ARM64 folders) = one signing request.
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: unsigned/
+      - name: Submit signing request to SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          # Approval is manual, so allow time for it (2 hours).
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed
+          path: signed/
+
+  publish:
+    needs: [build, sign]
+    # Publish signed builds when signing ran, unsigned ones when it was skipped.
+    if: always() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - if: needs.sign.result == 'success'
+        uses: actions/download-artifact@v8
         with:
+          name: signed
+          path: dist
+      - if: needs.sign.result != 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: WinMTR-*
           path: dist
           merge-multiple: true
       - name: Package
@@ -83,6 +136,7 @@ jobs:
           which one you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
 
           Based on [WinMTR v0.92](https://github.com/WinMTR/WinMTR-Official). GPL-2.0-only.
+          See the [Code signing policy](https://github.com/403-html/WinMTR-rusted#code-signing-policy).
           NOTES
           sed -i 's/^          //' notes.md
       - name: Publish
