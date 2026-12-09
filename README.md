@@ -43,7 +43,7 @@ WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--h
 
 ## Versions
 
-WinMTR-rusted has its own version numbers (starting at 0.1.0), separate from the
+WinMTR-rusted has its own version numbers (1.0.0 is the first, at full parity), separate from the
 original's v0.92. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
