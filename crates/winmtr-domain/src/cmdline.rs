@@ -26,10 +26,7 @@ impl CommandLine {
         // Upstream: strcat(m_lpCmdLine, " ") before parsing.
         let cmd = format!("{raw} ");
         if find_option(&cmd, "help", 'h').is_some() {
-            return Self {
-                help: true,
-                ..Self::default()
-            };
+            return Self { help: true, ..Self::default() };
         }
         Self {
             help: false,
@@ -45,9 +42,7 @@ impl CommandLine {
 /// Upstream `GetParamValue`: finds `"--long "` (else `"-s "`) anywhere and
 /// returns the token after it.
 fn find_option(cmd: &str, long: &str, short: char) -> Option<String> {
-    let start = cmd
-        .find(&format!("--{long} "))
-        .or_else(|| cmd.find(&format!("-{short} ")))?;
+    let start = cmd.find(&format!("--{long} ")).or_else(|| cmd.find(&format!("-{short} ")))?;
     let rest = &cmd[start..];
     let after_flag = rest.find(' ').map_or("", |i| &rest[i..]);
     let value = after_flag.trim_start_matches(' ');
@@ -116,9 +111,7 @@ fn atoi(s: &str) -> i32 {
         Some(b'+') => (1, &s[1..]),
         _ => (1, s),
     };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
+    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
     digits[..end].parse::<i32>().map_or(0, |v| sign * v)
 }
 
@@ -130,14 +123,8 @@ fn atof(s: &str) -> f64 {
         .filter(|&end| s.is_char_boundary(end))
         .find_map(|end| {
             let prefix = &s[..end];
-            let plain = prefix
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b".+-eE".contains(&b));
-            if plain {
-                prefix.parse::<f64>().ok()
-            } else {
-                None
-            }
+            let plain = prefix.bytes().all(|b| b.is_ascii_digit() || b".+-eE".contains(&b));
+            if plain { prefix.parse::<f64>().ok() } else { None }
         })
         .unwrap_or(0.0)
 }

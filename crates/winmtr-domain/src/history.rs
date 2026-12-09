@@ -18,28 +18,13 @@ pub struct HostHistory {
 
 impl HostHistory {
     pub fn new(max: u32) -> Self {
-        Self {
-            max,
-            last_slot: 0,
-            slots: BTreeMap::new(),
-        }
+        Self { max, last_slot: 0, slots: BTreeMap::new() }
     }
 
     /// Restores persisted state; slots outside `1..=max` are ignored as upstream does.
-    pub fn restore(
-        max: u32,
-        last_slot: u32,
-        slots: impl IntoIterator<Item = (u32, String)>,
-    ) -> Self {
-        let slots = slots
-            .into_iter()
-            .filter(|(k, _)| (1..=max).contains(k))
-            .collect();
-        Self {
-            max,
-            last_slot: last_slot.min(max),
-            slots,
-        }
+    pub fn restore(max: u32, last_slot: u32, slots: impl IntoIterator<Item = (u32, String)>) -> Self {
+        let slots = slots.into_iter().filter(|(k, _)| (1..=max).contains(k)).collect();
+        Self { max, last_slot: last_slot.min(max), slots }
     }
 
     pub fn last_slot(&self) -> u32 {
@@ -103,10 +88,7 @@ mod tests {
         let mut h = HostHistory::new(3);
         assert!(h.remember("a.com"));
         assert!(h.remember("b.com"));
-        assert_eq!(
-            h.slots().collect::<Vec<_>>(),
-            vec![(1, "a.com"), (2, "b.com")]
-        );
+        assert_eq!(h.slots().collect::<Vec<_>>(), vec![(1, "a.com"), (2, "b.com")]);
         assert_eq!(h.last_slot(), 2);
     }
 

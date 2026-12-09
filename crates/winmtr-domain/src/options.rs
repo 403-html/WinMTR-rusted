@@ -33,10 +33,9 @@ impl fmt::Display for OptionsError {
             Self::Interval(v) => {
                 write!(f, "Interval must be between 0 and 3600 seconds (got {v}).")
             }
-            Self::PingSize(v) => write!(
-                f,
-                "Ping size must be between 0 and {MAX_PING_SIZE} bytes (got {v})."
-            ),
+            Self::PingSize(v) => {
+                write!(f, "Ping size must be between 0 and {MAX_PING_SIZE} bytes (got {v}).")
+            }
             Self::MaxLru(v) => write!(
                 f,
                 "Max. hosts in LRU list must be between {} and {} (got {v}).",
@@ -52,12 +51,7 @@ impl std::error::Error for OptionsError {}
 impl Default for Options {
     /// Upstream defaults: 1.0 s interval, 64 bytes, 128 LRU hosts, resolve names.
     fn default() -> Self {
-        Self {
-            interval_ms: 1000,
-            ping_size: 64,
-            max_lru: 128,
-            resolve_names: true,
-        }
+        Self { interval_ms: 1000, ping_size: 64, max_lru: 128, resolve_names: true }
     }
 }
 
@@ -86,12 +80,7 @@ impl Options {
         // Upstream stores `(DWORD)(interval * 1000)`, i.e. truncation to whole ms.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let interval_ms = (interval_secs * 1000.0) as u32;
-        Ok(Self {
-            interval_ms,
-            ping_size,
-            max_lru,
-            resolve_names,
-        })
+        Ok(Self { interval_ms, ping_size, max_lru, resolve_names })
     }
 
     /// Builds options from the registry representation (interval in ms).
@@ -142,22 +131,13 @@ impl Options {
         let d = Self::default();
         let (size, lru) = (d.ping_size.into(), d.max_lru.into());
         let mut o = self;
-        if let Some(n) = cmd
-            .interval_secs
-            .and_then(|v| Self::new(v, size, lru, true).ok())
-        {
+        if let Some(n) = cmd.interval_secs.and_then(|v| Self::new(v, size, lru, true).ok()) {
             o.interval_ms = n.interval_ms;
         }
-        if let Some(n) = cmd
-            .ping_size
-            .and_then(|v| Self::new(1.0, v.into(), lru, true).ok())
-        {
+        if let Some(n) = cmd.ping_size.and_then(|v| Self::new(1.0, v.into(), lru, true).ok()) {
             o.ping_size = n.ping_size;
         }
-        if let Some(n) = cmd
-            .max_lru
-            .and_then(|v| Self::new(1.0, size, v.into(), true).ok())
-        {
+        if let Some(n) = cmd.max_lru.and_then(|v| Self::new(1.0, size, v.into(), true).ok()) {
             o.max_lru = n.max_lru;
         }
         if cmd.numeric {
@@ -174,15 +154,7 @@ mod tests {
     #[test]
     fn defaults_match_upstream() {
         let o = Options::default();
-        assert_eq!(
-            (
-                o.interval_ms(),
-                o.ping_size(),
-                o.max_lru(),
-                o.resolve_names()
-            ),
-            (1000, 64, 128, true)
-        );
+        assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (1000, 64, 128, true));
         assert_eq!(o.interval_text(), "1.0");
     }
 
@@ -191,43 +163,23 @@ mod tests {
         let o = Options::new(0.5, 64, 128, true).unwrap();
         assert_eq!(o.interval_ms(), 500);
         assert_eq!(o.interval_text(), "0.5");
-        assert_eq!(
-            Options::new(1.0009, 64, 128, true).unwrap().interval_ms(),
-            1000
-        );
+        assert_eq!(Options::new(1.0009, 64, 128, true).unwrap().interval_ms(), 1000);
     }
 
     #[test]
     fn stored_milliseconds_round_trip_exactly() {
         for ms in [0, 1, 999, 4349, 3_600_000] {
-            assert_eq!(
-                Options::from_stored(ms, 64, 128, true)
-                    .unwrap()
-                    .interval_ms(),
-                ms
-            );
+            assert_eq!(Options::from_stored(ms, 64, 128, true).unwrap().interval_ms(), ms);
         }
         assert!(Options::from_stored(3_600_001, 64, 128, true).is_err());
     }
 
     #[test]
     fn rejects_out_of_range_values() {
-        assert_eq!(
-            Options::new(-1.0, 64, 128, true),
-            Err(OptionsError::Interval(-1.0))
-        );
-        assert!(matches!(
-            Options::new(f64::NAN, 64, 128, true),
-            Err(OptionsError::Interval(_))
-        ));
-        assert_eq!(
-            Options::new(1.0, 8193, 128, true),
-            Err(OptionsError::PingSize(8193))
-        );
-        assert_eq!(
-            Options::new(1.0, -1, 128, true),
-            Err(OptionsError::PingSize(-1))
-        );
+        assert_eq!(Options::new(-1.0, 64, 128, true), Err(OptionsError::Interval(-1.0)));
+        assert!(matches!(Options::new(f64::NAN, 64, 128, true), Err(OptionsError::Interval(_))));
+        assert_eq!(Options::new(1.0, 8193, 128, true), Err(OptionsError::PingSize(8193)));
+        assert_eq!(Options::new(1.0, -1, 128, true), Err(OptionsError::PingSize(-1)));
         assert_eq!(Options::new(1.0, 64, 0, true), Err(OptionsError::MaxLru(0)));
     }
 
@@ -242,15 +194,7 @@ mod tests {
         let stored = Options::new(2.0, 100, 50, true).unwrap();
         let cmd = CommandLine::parse("-i 0.5 -s 32 -m 7 -n host");
         let o = stored.with_overrides(&cmd);
-        assert_eq!(
-            (
-                o.interval_ms(),
-                o.ping_size(),
-                o.max_lru(),
-                o.resolve_names()
-            ),
-            (500, 32, 7, false)
-        );
+        assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (500, 32, 7, false));
     }
 
     #[test]

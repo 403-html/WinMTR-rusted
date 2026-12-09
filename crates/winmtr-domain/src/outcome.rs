@@ -73,15 +73,9 @@ mod tests {
     fn messages_match_upstream_text() {
         let cases = [
             (BufferTooSmall, "Reply buffer too small."),
-            (
-                DestinationNetUnreachable,
-                "Destination network unreachable.",
-            ),
+            (DestinationNetUnreachable, "Destination network unreachable."),
             (DestinationHostUnreachable, "Destination host unreachable."),
-            (
-                DestinationProtocolUnreachable,
-                "Destination protocol unreachable.",
-            ),
+            (DestinationProtocolUnreachable, "Destination protocol unreachable."),
             (DestinationPortUnreachable, "Destination port unreachable."),
             (NoResources, "Insufficient IP resources were available."),
             (BadOption, "Bad IP option was specified."),
@@ -90,10 +84,7 @@ mod tests {
             (RequestTimedOut, "Request timed out."),
             (BadRequest, "Bad request."),
             (BadRoute, "Bad route."),
-            (
-                TtlExpiredReassembly,
-                "The time to live expired during fragment reassembly.",
-            ),
+            (TtlExpiredReassembly, "The time to live expired during fragment reassembly."),
             (ParameterProblem, "Parameter problem."),
             (
                 SourceQuench,

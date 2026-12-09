@@ -124,10 +124,7 @@ mod tests {
     #[test]
     fn fresh_hop_reports_zeroes() {
         let s = HopStats::default();
-        assert_eq!(
-            (s.sent(), s.received(), s.avg_ms(), s.loss_percent()),
-            (0, 0, 0, 0)
-        );
+        assert_eq!((s.sent(), s.received(), s.avg_ms(), s.loss_percent()), (0, 0, 0, 0));
     }
 
     #[test]

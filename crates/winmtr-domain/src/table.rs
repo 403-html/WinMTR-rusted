@@ -41,10 +41,7 @@ pub struct HopTable {
 
 impl HopTable {
     pub fn new(target: Ipv4Addr) -> Self {
-        Self {
-            target,
-            hops: vec![Hop::default(); MAX_HOPS],
-        }
+        Self { target, hops: vec![Hop::default(); MAX_HOPS] }
     }
 
     pub fn target(&self) -> Ipv4Addr {
@@ -77,9 +74,7 @@ impl HopTable {
     /// Number of hops to display and to keep probing (upstream `GetMax`).
     pub fn visible_hops(&self) -> usize {
         let addr = |i: usize| self.hops[i].address();
-        let mut max = (0..MAX_HOPS)
-            .find(|&i| addr(i) == Some(self.target))
-            .map_or(MAX_HOPS, |i| i + 1);
+        let mut max = (0..MAX_HOPS).find(|&i| addr(i) == Some(self.target)).map_or(MAX_HOPS, |i| i + 1);
         if max == MAX_HOPS {
             while max > 1 && addr(max - 1).is_some() && addr(max - 1) == addr(max - 2) {
                 max -= 1;
@@ -106,10 +101,7 @@ mod tests {
     }
 
     fn reply(a: [u8; 4], rtt_ms: u32) -> ProbeOutcome {
-        ProbeOutcome::Reply {
-            from: Ipv4Addr::from(a),
-            rtt_ms,
-        }
+        ProbeOutcome::Reply { from: Ipv4Addr::from(a), rtt_ms }
     }
 
     #[test]
@@ -141,10 +133,7 @@ mod tests {
     #[test]
     fn error_counts_sent_and_labels_the_hop() {
         let mut t = HopTable::new(TARGET);
-        t.record(
-            ttl(3),
-            ProbeOutcome::Error(IcmpError::DestinationHostUnreachable),
-        );
+        t.record(ttl(3), ProbeOutcome::Error(IcmpError::DestinationHostUnreachable));
         let h = t.hop(ttl(3));
         assert_eq!((h.stats().sent(), h.stats().received()), (1, 0));
         assert_eq!(h.display_name(), "Destination host unreachable.");

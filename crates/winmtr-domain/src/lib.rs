@@ -14,5 +14,7 @@ pub mod history;
 pub mod hop;
 pub mod options;
 pub mod outcome;
+pub mod properties;
 pub mod report;
+pub mod session_state;
 pub mod table;

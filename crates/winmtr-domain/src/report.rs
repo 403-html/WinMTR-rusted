@@ -26,11 +26,7 @@ impl ReportRow {
         let name = hop.display_name();
         let s = hop.stats();
         Self {
-            host: if name.is_empty() {
-                NO_RESPONSE.to_owned()
-            } else {
-                name
-            },
+            host: if name.is_empty() { NO_RESPONSE.to_owned() } else { name },
             loss_percent: s.loss_percent(),
             sent: s.sent(),
             received: s.received(),
@@ -55,9 +51,7 @@ pub struct TextReport {
 
 impl TextReport {
     pub fn new(footer: impl Into<String>) -> Self {
-        Self {
-            footer: footer.into(),
-        }
+        Self { footer: footer.into() }
     }
 }
 
@@ -74,14 +68,7 @@ impl ReportRenderer for TextReport {
             let _ = write!(
                 out,
                 "|{:>40} - {:>4} | {:>4} | {:>4} | {:>4} | {:>4} | {:>4} | {:>4} |\r\n",
-                r.host,
-                r.loss_percent,
-                r.sent,
-                r.received,
-                r.best_ms,
-                r.avg_ms,
-                r.worst_ms,
-                r.last_ms
+                r.host, r.loss_percent, r.sent, r.received, r.best_ms, r.avg_ms, r.worst_ms, r.last_ms
             );
         }
         out.push_str(
@@ -110,14 +97,7 @@ impl ReportRenderer for HtmlReport {
             let _ = write!(
                 out,
                 "<tr><td>{}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td></tr>\r\n",
-                r.host,
-                r.loss_percent,
-                r.sent,
-                r.received,
-                r.best_ms,
-                r.avg_ms,
-                r.worst_ms,
-                r.last_ms
+                r.host, r.loss_percent, r.sent, r.received, r.best_ms, r.avg_ms, r.worst_ms, r.last_ms
             );
         }
         out.push_str("</table></body></html>\r\n");
