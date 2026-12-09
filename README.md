@@ -1,30 +1,40 @@
 # WinMTR-rusted
 
-A Rust port of [WinMTR](https://github.com/WinMTR/WinMTR-Official), the Windows
-traceroute + ping network diagnostic tool.
+So, as all good things lately are being migrated to Rust, WinMTR gets the same
+treatment.
 
-Status: work in progress. Milestone 1 targets 1:1 feature parity with WinMTR v0.92.
-See [docs/PORTING_PLAN.md](docs/PORTING_PLAN.md).
+[WinMTR](https://github.com/WinMTR/WinMTR-Official) is the classic Windows tool
+that combines traceroute and ping in one window: type a host, press Start, and
+watch loss and latency for every hop. It has served people well since 2000, and
+the original C++/MFC code has barely moved since 2011. This is a rewrite of it
+in Rust.
 
-## Build and run
+## The plan
+
+1. **1:1 with the original first.** Same window, same columns, same options,
+   same command line, same text/HTML exports, even the same registry keys, so
+   your old host history shows up. Odd upstream behaviors are kept on purpose
+   (and pinned by tests) until parity is reached.
+2. **Then go further.** IPv6, a CLI mode, more export formats, whatever turns
+   out useful.
+
+Built test-first, with the rules kept apart from the Windows plumbing. The
+details are in [docs/PORTING_PLAN.md](docs/PORTING_PLAN.md) and
+[docs/adr/](docs/adr/).
+
+## Try it
 
 ```
-cargo build --release
-target\release\WinMTR.exe github.com
+cargo run --release -p winmtr -- github.com
 ```
 
-Command line (same as upstream): `WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--help|-h] host`
+Command line, same as the original:
 
-## Layout
-
-| Crate | Role |
-|---|---|
-| `winmtr-domain` | Pure rules: hop stats, max-hop, reports, command line, options, history, window state machine |
-| `winmtr-app` | Use cases, trace session, presenter, port traits, fakes |
-| `winmtr-windows` | Adapters: ICMP (`IcmpSendEcho`), DNS, registry, files |
-| `winmtr` | Win32 GUI (`winsafe`) and composition root |
+```
+WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--help|-h] host
+```
 
 ## License
 
-GPL-2.0-only, same as upstream WinMTR. See [LICENSE](LICENSE) and [NOTICE](NOTICE)
-for the original copyright and attribution.
+GPL v2, like WinMTR itself. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for
+credits to the original authors.
