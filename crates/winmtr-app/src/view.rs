@@ -40,6 +40,7 @@ pub struct OptionsForm {
     pub max_lru: String,
     pub resolve_names: bool,
     pub ip_version: IpVersion,
+    pub as_lookup: bool,
 }
 
 /// Which export the user asked for.

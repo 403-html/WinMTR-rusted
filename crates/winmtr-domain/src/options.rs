@@ -19,6 +19,7 @@ pub struct Options {
     max_lru: u32,
     resolve_names: bool,
     ip_version: IpVersion,
+    as_lookup: bool,
 }
 
 /// Why a value was rejected.
@@ -52,7 +53,7 @@ impl std::error::Error for OptionsError {}
 
 impl Default for Options {
     /// Upstream defaults: 1.0 s interval, 64 bytes, 128 LRU hosts, resolve names;
-    /// automatic IP version (IPv4 first, as upstream).
+    /// automatic IP version (IPv4 first, as upstream); no AS lookup.
     fn default() -> Self {
         Self {
             interval_ms: 1000,
@@ -60,6 +61,7 @@ impl Default for Options {
             max_lru: 128,
             resolve_names: true,
             ip_version: IpVersion::Auto,
+            as_lookup: false,
         }
     }
 }
@@ -89,7 +91,14 @@ impl Options {
         // Upstream stores `(DWORD)(interval * 1000)`, i.e. truncation to whole ms.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let interval_ms = (interval_secs * 1000.0) as u32;
-        Ok(Self { interval_ms, ping_size, max_lru, resolve_names, ip_version: IpVersion::Auto })
+        Ok(Self {
+            interval_ms,
+            ping_size,
+            max_lru,
+            resolve_names,
+            ip_version: IpVersion::Auto,
+            as_lookup: false,
+        })
     }
 
     /// Builds options from the registry representation (interval in ms).
@@ -130,6 +139,17 @@ impl Options {
         self.ip_version
     }
 
+    /// Whether hop addresses are looked up in Team Cymru's IP-to-ASN service.
+    /// Off by default: it sends each public hop address out as a DNS query.
+    pub fn as_lookup(&self) -> bool {
+        self.as_lookup
+    }
+
+    #[must_use]
+    pub fn with_as_lookup(self, as_lookup: bool) -> Self {
+        Self { as_lookup, ..self }
+    }
+
     /// The same options tracing over `ip_version`.
     #[must_use]
     pub fn with_ip_version(self, ip_version: IpVersion) -> Self {
@@ -164,6 +184,9 @@ impl Options {
         if let Some(v) = cmd.ip_version {
             o.ip_version = v;
         }
+        if cmd.as_lookup {
+            o.as_lookup = true;
+        }
         o
     }
 }
@@ -178,6 +201,14 @@ mod tests {
         assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (1000, 64, 128, true));
         assert_eq!(o.interval_text(), "1.0");
         assert_eq!(o.ip_version(), IpVersion::Auto);
+        assert!(!o.as_lookup());
+    }
+
+    #[test]
+    fn command_line_turns_as_lookup_on() {
+        assert!(Options::default().with_overrides(&CommandLine::parse("-z host")).as_lookup());
+        let on = Options::default().with_as_lookup(true);
+        assert!(on.with_overrides(&CommandLine::parse("host")).as_lookup());
     }
 
     #[test]

@@ -59,6 +59,25 @@ fn header(parent: &gui::WindowModal) -> gui::Button {
     )
 }
 
+fn check(
+    parent: &gui::WindowModal,
+    text: &str,
+    position: (i32, i32),
+    width: i32,
+    checked: bool,
+) -> gui::CheckBox {
+    gui::CheckBox::new(
+        parent,
+        gui::CheckBoxOpts {
+            text,
+            position,
+            size: (width, 22),
+            check_state: if checked { co::BST::CHECKED } else { co::BST::UNCHECKED },
+            ..Default::default()
+        },
+    )
+}
+
 /// A drop-down list of [`IpVersion::ALL`] with `current` selected.
 fn ip_version_combo(parent: &gui::WindowModal, current: IpVersion, position: (i32, i32)) -> gui::ComboBox {
     let names: Vec<String> = IpVersion::ALL.iter().map(ToString::to_string).collect();
@@ -88,7 +107,7 @@ fn selected_ip_version(combo: &gui::ComboBox) -> IpVersion {
 pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
     let wnd = gui::WindowModal::new(gui::WindowModalOpts {
         title: "Options",
-        size: (376, 280),
+        size: (376, 310),
         ..Default::default()
     });
 
@@ -100,23 +119,16 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
     let ping_size = edit(&wnd, &current.ping_size, (304, 151), true);
     label(&wnd, "Max. hosts in LRU list:", (22, 183));
     let max_lru = edit(&wnd, &current.max_lru, (170, 179), false);
-    let resolve = gui::CheckBox::new(
-        &wnd,
-        gui::CheckBoxOpts {
-            text: "Resolve names",
-            position: (240, 181),
-            size: (120, 22),
-            check_state: if current.resolve_names { co::BST::CHECKED } else { co::BST::UNCHECKED },
-            ..Default::default()
-        },
-    );
+    let resolve = check(&wnd, "Resolve names", (240, 181), 120, current.resolve_names);
     label(&wnd, "IP version:", (22, 213));
     let ip_version = ip_version_combo(&wnd, current.ip_version, (118, 209));
+    let as_lookup =
+        check(&wnd, "Show AS numbers (asks Team Cymru's DNS service)", (22, 241), 330, current.as_lookup);
     let ok = gui::Button::new(
         &wnd,
         gui::ButtonOpts {
             text: "&OK",
-            position: (80, 244),
+            position: (80, 274),
             width: 75,
             height: 23,
             ctrl_id: IDOK,
@@ -128,7 +140,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
         &wnd,
         gui::ButtonOpts {
             text: "&Cancel",
-            position: (212, 244),
+            position: (212, 274),
             width: 75,
             height: 23,
             ctrl_id: IDCANCEL,
@@ -152,6 +164,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             max_lru: max_lru.text().unwrap_or_default(),
             resolve_names: resolve.is_checked(),
             ip_version: selected_ip_version(&ip_version),
+            as_lookup: as_lookup.is_checked(),
         });
         w2.close();
         Ok(())

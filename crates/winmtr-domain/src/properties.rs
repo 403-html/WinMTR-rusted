@@ -40,7 +40,9 @@ impl HostProperties {
         Self {
             name: hop.display_name(),
             ip: addr.to_string(),
-            comment: "Host alive.".into(),
+            comment: hop
+                .as_info()
+                .map_or_else(|| "Host alive.".into(), |a| format!("Host alive. {}", a.full())),
             loss: s.loss_percent().to_string(),
             sent: s.sent().to_string(),
             received: s.received().to_string(),

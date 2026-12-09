@@ -15,12 +15,14 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use winmtr_domain::asn::{AsInfo, is_public};
 use winmtr_domain::cycles::Cycles;
 use winmtr_domain::options::Options;
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
 
-use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper};
+use crate::asn_lookup::lookup_as;
+use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, TxtLookup};
 
 /// Collaborators a session needs.
 #[derive(Clone)]
@@ -28,6 +30,8 @@ pub struct SessionDeps {
     pub prober: Arc<dyn Prober>,
     pub resolver: Arc<dyn Resolver>,
     pub sleeper: Arc<dyn Sleeper>,
+    /// TXT queries for the optional AS lookup.
+    pub txt: Arc<dyn TxtLookup>,
 }
 
 impl std::fmt::Debug for SessionDeps {
@@ -54,6 +58,7 @@ struct Shared {
 enum Update {
     Probe(Ttl, ProbeOutcome),
     Name(Ttl, Option<String>),
+    As(Ttl, Option<AsInfo>),
     WorkerDone,
 }
 
@@ -174,15 +179,17 @@ impl Aggregator {
         while workers > 0 || dns_pending > 0 {
             let Ok(update) = rx.recv() else { break };
             match update {
-                Update::Probe(ttl, outcome) => {
-                    if self.record(ttl, outcome) {
-                        dns_pending += 1;
-                    }
-                }
+                Update::Probe(ttl, outcome) => dns_pending += self.record(ttl, outcome),
                 Update::Name(ttl, name) => {
                     dns_pending -= 1;
                     if let Some(name) = name {
                         self.table().set_label(ttl, name);
+                    }
+                }
+                Update::As(ttl, info) => {
+                    dns_pending -= 1;
+                    if let Some(info) = info {
+                        self.table().set_as_info(ttl, info);
                     }
                 }
                 Update::WorkerDone => workers -= 1,
@@ -190,25 +197,33 @@ impl Aggregator {
         }
     }
 
-    /// Records an outcome; returns true if a reverse lookup was started.
-    fn record(&self, ttl: Ttl, outcome: ProbeOutcome) -> bool {
+    /// Records an outcome; returns how many lookups (reverse DNS, AS) were started.
+    fn record(&self, ttl: Ttl, outcome: ProbeOutcome) -> usize {
         let mut table = self.table();
         let had_address = table.hop(ttl).address().is_some();
         table.record(ttl, outcome);
         self.shared.visible_hops.store(table.visible_hops(), Ordering::SeqCst);
         let discovered = table.hop(ttl).address().filter(|_| !had_address);
         drop(table);
-        match discovered {
-            Some(addr) if self.options.resolve_names() => {
-                let resolver = Arc::clone(&self.deps.resolver);
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(Update::Name(ttl, resolver.reverse(addr)));
-                });
-                true
-            }
-            _ => false,
+        let Some(addr) = discovered else { return 0 };
+        let mut started = 0;
+        if self.options.resolve_names() {
+            let resolver = Arc::clone(&self.deps.resolver);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Update::Name(ttl, resolver.reverse(addr)));
+            });
+            started += 1;
         }
+        if self.options.as_lookup() && is_public(addr) {
+            let txt = Arc::clone(&self.deps.txt);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Update::As(ttl, lookup_as(txt.as_ref(), addr)));
+            });
+            started += 1;
+        }
+        started
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, HopTable> {
@@ -219,13 +234,18 @@ impl Aggregator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fakes::{FakeNetwork, FakeResolver, NoSleep};
+    use crate::fakes::{FakeNetwork, FakeResolver, FakeTxt, NoSleep};
     use std::time::Instant;
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
     fn deps(net: FakeNetwork, resolver: FakeResolver) -> SessionDeps {
-        SessionDeps { prober: Arc::new(net), resolver: Arc::new(resolver), sleeper: Arc::new(NoSleep) }
+        SessionDeps {
+            prober: Arc::new(net),
+            resolver: Arc::new(resolver),
+            sleeper: Arc::new(NoSleep),
+            txt: Arc::new(FakeTxt::default()),
+        }
     }
 
     fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
@@ -297,6 +317,37 @@ mod tests {
         assert_eq!(t.hop(ttl(1)).display_name(), "gw.lan");
     }
 
+    fn cymru() -> FakeTxt {
+        FakeTxt::default()
+            .record("8.8.8.8.origin.asn.cymru.com", "15169 | 8.8.8.0/24 | US | arin | 2023-12-28")
+            .record("AS15169.asn.cymru.com", "15169 | US | arin | 2000-03-30 | GOOGLE - Google LLC, US")
+    }
+
+    #[test]
+    fn as_lookup_labels_public_hops_and_skips_private_ones() {
+        let txt = Arc::new(cymru());
+        let mut d = deps(three_hop_route(), FakeResolver::default());
+        d.txt = txt.clone();
+        let options = Options::default().with_as_lookup(true);
+        let t = TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(1)).unwrap(), d).wait();
+        assert_eq!(t.hop(ttl(3)).display_name(), "AS15169 8.8.8.8");
+        assert_eq!(t.hop(ttl(3)).as_info().and_then(|a| a.owner.as_deref()), Some("GOOGLE - Google LLC, US"));
+        assert_eq!(t.hop(ttl(1)).display_name(), "10.0.0.1");
+        let asked = txt.asked.lock().unwrap().clone();
+        assert!(asked.iter().all(|n| !n.contains("0.0.10")), "{asked:?}");
+    }
+
+    #[test]
+    fn as_lookup_is_off_by_default_and_sends_nothing() {
+        let txt = Arc::new(cymru());
+        let mut d = deps(three_hop_route(), FakeResolver::default());
+        d.txt = txt.clone();
+        let t = TraceSession::start_cycles(TARGET, Options::default(), Cycles::from_arg(Some(1)).unwrap(), d)
+            .wait();
+        assert_eq!(t.hop(ttl(3)).display_name(), "8.8.8.8");
+        assert_eq!(*txt.asked.lock().unwrap(), Vec::<String>::new());
+    }
+
     #[test]
     fn stop_ends_the_session() {
         let s =
@@ -365,6 +416,7 @@ mod tests {
             prober: Arc::new(net),
             resolver: Arc::new(FakeResolver::default()),
             sleeper: recorder.clone(),
+            txt: Arc::new(FakeTxt::default()),
         };
         let s = TraceSession::start(TARGET, Options::default(), d);
         wait_until("a sleep", || !recorder.0.lock().unwrap().is_empty());

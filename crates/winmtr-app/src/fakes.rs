@@ -8,7 +8,7 @@ use std::time::Duration;
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
 
-use crate::ports::{Prober, ResolveError, Resolver, Sleeper};
+use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TxtLookup};
 
 /// A network where each TTL always yields the same outcome.
 #[derive(Debug, Clone, Default)]
@@ -79,6 +79,28 @@ impl Resolver for FakeResolver {
     }
     fn reverse(&self, addr: IpAddr) -> Option<String> {
         self.reverse.get(&addr).cloned()
+    }
+}
+
+/// TXT records from a fixed table; also records every name asked for.
+#[derive(Debug, Default)]
+pub struct FakeTxt {
+    pub records: HashMap<String, Vec<String>>,
+    pub asked: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeTxt {
+    #[must_use]
+    pub fn record(mut self, name: &str, txt: &str) -> Self {
+        self.records.entry(name.to_owned()).or_default().push(txt.to_owned());
+        self
+    }
+}
+
+impl TxtLookup for FakeTxt {
+    fn txt(&self, name: &str) -> Vec<String> {
+        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(name.to_owned());
+        self.records.get(name).cloned().unwrap_or_default()
     }
 }
 

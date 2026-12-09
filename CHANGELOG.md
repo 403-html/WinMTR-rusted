@@ -18,6 +18,10 @@ and are independent of upstream WinMTR's version numbers; see
   host 10 times per hop and prints the same text table as Copy Text, then exits
   (exit code 0 report printed, 1 host could not be traced, 2 bad usage). Takes the
   window's options (`-i`, `-s`, `-n`, `-4`, `-6`) but not its saved settings.
+- AS numbers per hop: Options "Show AS numbers", or `-z`/`--aslookup` as in mtr. Hops
+  show as `AS13335 one.one.one.one`; Host properties adds the network owner. Uses DNS
+  TXT queries to Team Cymru's IP-to-ASN service through the Windows resolver, no extra
+  tools. Off by default; private and special addresses are never sent.
 
 ## [1.0.0] - 2026-12-09
 

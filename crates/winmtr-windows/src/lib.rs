@@ -12,6 +12,8 @@ pub mod files;
 pub mod icmp_status;
 
 #[cfg(windows)]
+pub mod dns;
+#[cfg(windows)]
 pub mod icmp;
 #[cfg(windows)]
 pub mod registry;

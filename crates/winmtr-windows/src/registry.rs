@@ -54,6 +54,7 @@ impl SettingsStore for RegistryStore {
         let use_dns = dword("UseDNS").map_or(d.resolve_names(), |v| v != 0);
         // Not an upstream value; absent or unknown means automatic.
         let ip_version = dword("IPVersion").and_then(IpVersion::from_stored).unwrap_or_default();
+        let as_lookup = dword("ASLookup").is_some_and(|v| v != 0);
         // Each field falls back to its default on its own when out of range.
         let pick = |o: Result<Options, _>| o.ok();
         let options = Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
@@ -62,7 +63,7 @@ impl SettingsStore for RegistryStore {
             let lru = pick(Options::from_stored(1000, 64, max_lru, true)).unwrap_or(d).max_lru();
             Options::from_stored(interval, size.into(), lru.into(), use_dns).unwrap_or(d)
         });
-        options.with_ip_version(ip_version)
+        options.with_ip_version(ip_version).with_as_lookup(as_lookup)
     }
 
     fn save_options(&self, options: &Options) -> Result<(), String> {
@@ -72,6 +73,7 @@ impl SettingsStore for RegistryStore {
         set("MaxLRU", options.max_lru())?;
         set("UseDNS", u32::from(options.resolve_names()))?;
         set("IPVersion", options.ip_version().stored())?;
+        set("ASLookup", u32::from(options.as_lookup()))?;
         set("Interval", options.interval_ms())
     }
 
@@ -153,9 +155,10 @@ mod tests {
     #[test]
     fn ip_version_round_trips_and_unknown_values_mean_automatic() {
         let root = TempRoot::new("ipversion");
-        let o = Options::default().with_ip_version(IpVersion::V6);
+        let o = Options::default().with_ip_version(IpVersion::V6).with_as_lookup(true);
         root.store().save_options(&o).unwrap();
         assert_eq!(root.store().load_options(), o);
+        assert_eq!(root.key("Config").get_value::<u32, _>("ASLookup").unwrap(), 1);
         let key = root.key("Config");
         assert_eq!(key.get_value::<u32, _>("IPVersion").unwrap(), 6);
         key.set_value("IPVersion", &5_u32).unwrap();

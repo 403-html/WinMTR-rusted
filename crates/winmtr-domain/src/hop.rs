@@ -3,6 +3,8 @@
 
 use std::net::IpAddr;
 
+use crate::asn::AsInfo;
+
 /// Round-trip statistics for one hop, in whole milliseconds as upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HopStats {
@@ -71,6 +73,7 @@ pub struct Hop {
     stats: HopStats,
     address: Option<IpAddr>,
     label: Option<String>,
+    as_info: Option<AsInfo>,
 }
 
 impl Hop {
@@ -96,12 +99,26 @@ impl Hop {
         self.label = Some(label.into());
     }
 
+    /// The network the hop's address belongs to (AS lookup, not in upstream).
+    pub fn set_as_info(&mut self, info: AsInfo) {
+        self.as_info = Some(info);
+    }
+
+    pub fn as_info(&self) -> Option<&AsInfo> {
+        self.as_info.as_ref()
+    }
+
     /// Upstream `GetName`: label if set, else dotted address, else empty.
+    /// With a known AS it is prefixed like mtr's `-z`: `AS13335 one.one.one.one`.
     pub fn display_name(&self) -> String {
-        match (&self.label, self.address) {
+        let name = match (&self.label, self.address) {
             (Some(label), _) if !label.is_empty() => label.clone(),
             (_, Some(addr)) => addr.to_string(),
             _ => String::new(),
+        };
+        match &self.as_info {
+            Some(info) if !name.is_empty() => format!("{} {name}", info.label()),
+            _ => name,
         }
     }
 }
@@ -186,6 +203,16 @@ mod tests {
         let mut h = Hop::default();
         h.discover_address(IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]));
         assert_eq!(h.display_name(), "2001:db8::1");
+    }
+
+    #[test]
+    fn known_as_prefixes_the_name() {
+        let mut h = Hop::default();
+        h.discover_address(IpAddr::from([1, 1, 1, 1]));
+        h.set_as_info(AsInfo { number: 13335, owner: None });
+        assert_eq!(h.display_name(), "AS13335 1.1.1.1");
+        h.set_label("one.one.one.one");
+        assert_eq!(h.display_name(), "AS13335 one.one.one.one");
     }
 
     #[test]

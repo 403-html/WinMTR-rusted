@@ -44,7 +44,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::fakes::{FakeNetwork, FakeResolver, NoSleep};
+    use crate::fakes::{FakeNetwork, FakeResolver, FakeTxt, NoSleep};
     use winmtr_domain::ip_version::IpVersion;
 
     fn deps() -> SessionDeps {
@@ -54,6 +54,7 @@ mod tests {
                 FakeResolver::default().host("dns.google", [8, 8, 8, 8]).ptr([10, 0, 0, 1], "gw.lan"),
             ),
             sleeper: Arc::new(NoSleep),
+            txt: Arc::new(FakeTxt::default()),
         }
     }
 

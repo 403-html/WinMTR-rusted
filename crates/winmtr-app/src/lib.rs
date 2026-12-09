@@ -8,6 +8,7 @@
 //! This crate owns the ports (traits) that adapters implement, and never
 //! depends on an adapter (dependency inversion).
 
+pub mod asn_lookup;
 pub mod cli_report;
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
