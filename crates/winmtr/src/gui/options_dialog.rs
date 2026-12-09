@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Options dialog (upstream `IDD_DIALOG_OPTIONS`).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use winsafe::{co, gui, prelude::*};
+
+use winmtr_app::view::OptionsForm;
+
+use super::about;
+
+const IDOK: u16 = 1;
+const IDCANCEL: u16 = 2;
+
+fn label(parent: &gui::WindowModal, text: &str, position: (i32, i32)) {
+    let _ = gui::Label::new(parent, gui::LabelOpts { text, position, ..Default::default() });
+}
+
+fn edit(parent: &gui::WindowModal, text: &str, position: (i32, i32), numeric: bool) -> gui::Edit {
+    let mut style = co::ES::AUTOHSCROLL;
+    if numeric {
+        style |= co::ES::NUMBER;
+    }
+    gui::Edit::new(
+        parent,
+        gui::EditOpts { text, position, width: 52, height: 21, control_style: style, ..Default::default() },
+    )
+}
+
+/// Shows the dialog; returns the edited fields, or `None` on Cancel.
+pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
+    let wnd = gui::WindowModal::new(gui::WindowModalOpts {
+        title: "Options",
+        size: (376, 250),
+        ..Default::default()
+    });
+
+    let _ = gui::Label::new(
+        &wnd,
+        gui::LabelOpts {
+            text: concat!("WinMTR-rusted v", env!("CARGO_PKG_VERSION"), " is offered under GPL V2"),
+            position: (60, 22),
+            ..Default::default()
+        },
+    );
+    let _ = gui::Label::new(
+        &wnd,
+        gui::LabelOpts {
+            text: "A Rust port of WinMTR v0.92 by Appnor MSP.",
+            position: (60, 50),
+            ..Default::default()
+        },
+    );
+    let license = gui::Button::new(
+        &wnd,
+        gui::ButtonOpts {
+            text: "&License and Credits",
+            position: (122, 100),
+            width: 140,
+            height: 23,
+            ..Default::default()
+        },
+    );
+
+    label(&wnd, "Interval (sec):", (22, 155));
+    let interval = edit(&wnd, &current.interval, (118, 151), false);
+    label(&wnd, "Ping size (bytes):", (190, 155));
+    let ping_size = edit(&wnd, &current.ping_size, (304, 151), true);
+    label(&wnd, "Max. hosts in LRU list:", (22, 183));
+    let max_lru = edit(&wnd, &current.max_lru, (170, 179), false);
+    let resolve = gui::CheckBox::new(
+        &wnd,
+        gui::CheckBoxOpts {
+            text: "Resolve names",
+            position: (240, 181),
+            size: (120, 22),
+            check_state: if current.resolve_names { co::BST::CHECKED } else { co::BST::UNCHECKED },
+            ..Default::default()
+        },
+    );
+    let ok = gui::Button::new(
+        &wnd,
+        gui::ButtonOpts {
+            text: "&OK",
+            position: (80, 214),
+            width: 75,
+            height: 23,
+            ctrl_id: IDOK,
+            control_style: co::BS::DEFPUSHBUTTON,
+            ..Default::default()
+        },
+    );
+    let cancel = gui::Button::new(
+        &wnd,
+        gui::ButtonOpts {
+            text: "&Cancel",
+            position: (212, 214),
+            width: 75,
+            height: 23,
+            ctrl_id: IDCANCEL,
+            ..Default::default()
+        },
+    );
+
+    let result = Rc::new(RefCell::new(None));
+
+    let w2 = wnd.clone();
+    license.on().bn_clicked(move || {
+        about::show_license(&w2);
+        Ok(())
+    });
+
+    let (w2, r2, iv) = (wnd.clone(), result.clone(), interval.clone());
+    ok.on().bn_clicked(move || {
+        *r2.borrow_mut() = Some(OptionsForm {
+            interval: iv.text().unwrap_or_default(),
+            ping_size: ping_size.text().unwrap_or_default(),
+            max_lru: max_lru.text().unwrap_or_default(),
+            resolve_names: resolve.is_checked(),
+        });
+        w2.close();
+        Ok(())
+    });
+
+    let w2 = wnd.clone();
+    cancel.on().bn_clicked(move || {
+        w2.close();
+        Ok(())
+    });
+
+    // Upstream focuses the interval field.
+    let w2 = wnd.clone();
+    wnd.on().wm_init_dialog(move |_| {
+        interval.hwnd().SetFocus();
+        let _ = &w2;
+        Ok(false)
+    });
+
+    let _ = wnd.show_modal(parent);
+    result.take()
+}

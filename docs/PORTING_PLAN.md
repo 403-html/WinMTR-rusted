@@ -176,6 +176,10 @@ listed here, to be revisited after parity:
   entries came back after a restart, and shrinking Max LRU dropped one slot too
   many. We clear/trim exactly. The case-insensitive prefix match used to decide
   whether a host is already listed is kept.
+- Settings live in upstream's `HKCU\Software\WinMTR` keys so options and history
+  carry over; the `Version`/`License`/`HomePage` values are not overwritten.
+- Clipboard gets `CF_UNICODETEXT` (Windows synthesizes upstream's `CF_TEXT`).
+- GUI: decorative group boxes and the Appnor link pane in the status bar are omitted.
 - Branding/ads (Appnor links) are replaced by attribution to the original
   authors; the port does not present itself as the upstream product.
 

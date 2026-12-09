@@ -1,6 +1,6 @@
 # 4. GUI toolkit
 
-Status: proposed (2026-12-09), awaiting maintainer choice
+Status: accepted (2026-12-09)
 
 ## Options
 - **Native Win32 via `winsafe`** (recommended): real ListView/ComboBox/dialogs,
@@ -9,5 +9,5 @@ Status: proposed (2026-12-09), awaiting maintainer choice
 - Slint: declarative, polished, heavier runtime, not native-looking.
 
 ## Decision
-Pending. The GUI is a passive-view adapter over the presenter, so the choice
-does not affect the domain or application layers.
+Native Win32 via `winsafe` (chosen by the maintainer). The `winmtr` binary crate
+implements the `MainView` port as a passive view; all behavior stays in the presenter.
