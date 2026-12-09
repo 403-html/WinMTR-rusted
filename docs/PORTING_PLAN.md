@@ -169,6 +169,13 @@ listed here, to be revisited after parity:
 - Integer-only averages/loss; HTML output is not escaped.
 - Text export written in C text mode turns `\r\n` into `\r\r\n` on disk — **we do
   not reproduce this**; files get clean CRLF.
+- Option values are validated (upstream accepted anything, and a ping size
+  over 8192 overflowed its buffer). Invalid values are rejected in the dialog;
+  invalid command-line values are ignored.
+- History: upstream "Clear History" deleted only slots `0..=NrLRU`, so wrapped
+  entries came back after a restart, and shrinking Max LRU dropped one slot too
+  many. We clear/trim exactly. The case-insensitive prefix match used to decide
+  whether a host is already listed is kept.
 - Branding/ads (Appnor links) are replaced by attribution to the original
   authors; the port does not present itself as the upstream product.
 

@@ -10,7 +10,9 @@
 //! pinned by a test derived from the upstream WinMTR v0.92 source.
 
 pub mod cmdline;
+pub mod history;
 pub mod hop;
+pub mod options;
 pub mod outcome;
 pub mod report;
 pub mod table;
