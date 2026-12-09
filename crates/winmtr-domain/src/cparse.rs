@@ -28,6 +28,7 @@ pub fn atof(s: &str) -> f64 {
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp)] // exact values are intended
 mod tests {
     use super::*;
 

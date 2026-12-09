@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: GPL-2.0-only
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::fakes::{
+    FakeNetwork, FakeResolver, MemoryClipboard, MemoryFiles, MemorySettings, NoSleep, RecordingView,
+};
+use winmtr_domain::session_state::State;
+
+struct Harness {
+    view: Rc<RecordingView>,
+    settings: Rc<MemorySettings>,
+    clipboard: Rc<MemoryClipboard>,
+    files: Rc<MemoryFiles>,
+    presenter: MainPresenter,
+}
+
+fn harness_with(cmd: &str, settings: MemorySettings) -> Harness {
+    let view = Rc::new(RecordingView::default());
+    let settings = Rc::new(settings);
+    let clipboard = Rc::new(MemoryClipboard::default());
+    let files = Rc::new(MemoryFiles::default());
+    let net = FakeNetwork::route(&[([10, 0, 0, 1], 1), ([10, 0, 0, 2], 5), ([8, 8, 8, 8], 9)]);
+    let resolver = FakeResolver::default().host("dns.google", [8, 8, 8, 8]);
+    let deps = PresenterDeps {
+        view: view.clone(),
+        settings: settings.clone(),
+        clipboard: clipboard.clone(),
+        files: files.clone(),
+        session: SessionDeps {
+            prober: Arc::new(net),
+            resolver: Arc::new(resolver),
+            sleeper: Arc::new(NoSleep),
+        },
+    };
+    let presenter = MainPresenter::new(deps, &CommandLine::parse(cmd));
+    Harness { view, settings, clipboard, files, presenter }
+}
+
+fn harness() -> Harness {
+    harness_with("", MemorySettings::default())
+}
+
+impl Harness {
+    /// Ticks until `cond` holds or the deadline passes.
+    fn tick_until(&mut self, what: &str, mut cond: impl FnMut(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cond(self) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            self.presenter.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn trace_to_target(&mut self) {
+        self.presenter.start_stop("dns.google", false);
+        self.tick_until("three rows with replies", |h| {
+            let m = h.view.last_model();
+            m.rows.len() == 3 && m.rows.iter().all(|r| r[4] != "0")
+        });
+    }
+
+    fn stop(&mut self) {
+        self.presenter.start_stop("", false);
+        self.tick_until("idle", |h| h.presenter.state() == State::Idle);
+    }
+}
+
+#[test]
+fn initial_render_is_idle_with_product_status_and_history_list() {
+    let h = harness();
+    let m = h.view.last_model();
+    assert_eq!(
+        (m.start_label, m.start_enabled, m.host_enabled, m.options_enabled),
+        ("Start", true, true, true)
+    );
+    assert_eq!(m.status, PRODUCT_LINE);
+    assert!(m.rows.is_empty());
+    assert_eq!(*h.view.history.borrow(), vec![CLEAR_HISTORY.to_owned()]);
+}
+
+#[test]
+fn empty_host_is_rejected() {
+    let mut h = harness();
+    h.presenter.start_stop("   ", false);
+    assert_eq!(*h.view.messages.borrow(), vec!["No host specified!".to_owned()]);
+    assert_eq!(h.presenter.state(), State::Idle);
+}
+
+#[test]
+fn unresolvable_host_is_rejected() {
+    let mut h = harness();
+    h.presenter.start_stop("nowhere.invalid", false);
+    assert_eq!(*h.view.messages.borrow(), vec!["Unable to resolve hostname.".to_owned()]);
+    assert_eq!(h.presenter.state(), State::Idle);
+}
+
+#[test]
+fn start_traces_and_refreshes_rows_with_upstream_columns() {
+    let mut h = harness();
+    h.trace_to_target();
+    let m = h.view.last_model();
+    assert_eq!((m.start_label, m.host_enabled, m.options_enabled), ("Stop", false, false));
+    assert_eq!(m.status, "Double click on host name for more information.");
+    assert_eq!(m.rows[0][0], "10.0.0.1");
+    assert_eq!(m.rows[0][1], "1");
+    assert_eq!(m.rows[2][0], "8.8.8.8");
+    assert_eq!(m.rows[2][1], "3");
+    assert_eq!(m.rows[2][2], "0", "loss %");
+    h.stop();
+}
+
+#[test]
+fn starting_clears_the_previous_rows() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.start_stop("dns.google", false);
+    assert!(h.view.last_model().rows.is_empty());
+    h.stop();
+}
+
+#[test]
+fn stop_waits_for_last_packets_then_returns_to_idle() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.presenter.start_stop("", false);
+    let m = h.view.last_model();
+    assert_eq!(m.status, "Waiting for last packets in order to stop trace ...");
+    assert!(!m.start_enabled);
+    h.tick_until("idle", |h| h.presenter.state() == State::Idle);
+    assert_eq!(h.view.last_model().status, PRODUCT_LINE);
+}
+
+#[test]
+fn new_hosts_are_added_to_history_and_persisted() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    assert_eq!(*h.view.history.borrow(), vec!["dns.google".to_owned(), CLEAR_HISTORY.to_owned()]);
+    let saved = h.settings.history.borrow().clone().unwrap();
+    assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["dns.google"]);
+}
+
+#[test]
+fn selecting_clear_history_and_pressing_start_clears_instead_of_tracing() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.start_stop(CLEAR_HISTORY, true);
+    assert_eq!(h.presenter.state(), State::Idle);
+    assert_eq!(*h.view.history.borrow(), vec![CLEAR_HISTORY.to_owned()]);
+    assert_eq!(h.settings.history.borrow().clone().unwrap().hosts().count(), 0);
+}
+
+#[test]
+fn closing_the_dropdown_on_clear_history_clears() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.history_closed(true);
+    assert_eq!(*h.view.history.borrow(), vec![CLEAR_HISTORY.to_owned()]);
+    h.presenter.history_closed(false);
+}
+
+#[test]
+fn command_line_host_autostarts() {
+    let mut h = harness_with("-n dns.google", MemorySettings::default());
+    assert_eq!(*h.view.host_text.borrow(), "dns.google");
+    assert_eq!(h.presenter.state(), State::Tracing);
+    assert!(!h.presenter.options().resolve_names());
+    h.stop();
+}
+
+#[test]
+fn command_line_overrides_stored_options() {
+    let stored = MemorySettings::default();
+    *stored.options.borrow_mut() = Some(Options::new(2.0, 100, 50, true).unwrap());
+    let h = harness_with("-s 32", stored);
+    assert_eq!(h.presenter.options().ping_size(), 32);
+    assert_eq!(h.presenter.options().interval_ms(), 2000);
+}
+
+#[test]
+fn double_click_shows_properties_only_while_tracing() {
+    let mut h = harness();
+    h.presenter.row_activated(0);
+    assert!(h.view.properties.borrow().is_empty());
+    h.trace_to_target();
+    h.presenter.row_activated(2);
+    assert_eq!(h.view.properties.borrow()[0].ip, "8.8.8.8");
+    h.presenter.row_activated(99);
+    assert_eq!(h.view.properties.borrow().len(), 1);
+    h.stop();
+}
+
+#[test]
+fn copy_text_puts_the_upstream_report_on_the_clipboard() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.copy(ExportKind::Text);
+    let text = h.clipboard.0.borrow().clone().unwrap();
+    assert!(text.starts_with("|------"));
+    assert!(text.contains("                                 8.8.8.8 -    0 |"));
+    assert!(text.ends_with(&format!("   {PRODUCT_LINE}")));
+}
+
+#[test]
+fn copy_html_puts_the_html_report_on_the_clipboard() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.copy(ExportKind::Html);
+    let html = h.clipboard.0.borrow().clone().unwrap();
+    assert!(html.starts_with("<html>"));
+    assert!(html.contains("<tr><td>8.8.8.8</td>"));
+}
+
+#[test]
+fn export_writes_to_the_chosen_file_and_does_nothing_when_cancelled() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.stop();
+    h.presenter.export(ExportKind::Text);
+    assert!(h.files.0.borrow().is_empty());
+    *h.view.export_path.borrow_mut() = Some(PathBuf::from("out.html"));
+    h.presenter.export(ExportKind::Html);
+    let files = h.files.0.borrow();
+    assert_eq!(files[0].0, PathBuf::from("out.html"));
+    assert!(files[0].1.starts_with("<html>"));
+}
+
+#[test]
+fn export_before_any_trace_lists_30_unanswered_hops_like_upstream() {
+    let h = harness();
+    h.presenter.copy(ExportKind::Text);
+    let text = h.clipboard.0.borrow().clone().unwrap();
+    assert_eq!(text.matches("No response from host").count(), 30);
+}
+
+#[test]
+fn options_dialog_shows_current_values_and_saves_valid_changes() {
+    let mut h = harness();
+    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
+        interval: "2.5".into(),
+        ping_size: "128".into(),
+        max_lru: "10".into(),
+        resolve_names: false,
+    });
+    h.presenter.options_clicked();
+    assert_eq!(
+        h.view.options_shown.borrow()[0],
+        OptionsForm {
+            interval: "1.0".into(),
+            ping_size: "64".into(),
+            max_lru: "128".into(),
+            resolve_names: true
+        }
+    );
+    let o = h.presenter.options();
+    assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (2500, 128, 10, false));
+    assert_eq!(*h.settings.options.borrow(), Some(o));
+}
+
+#[test]
+fn invalid_options_are_reported_and_not_saved() {
+    let mut h = harness();
+    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
+        interval: "1".into(),
+        ping_size: "99999".into(),
+        max_lru: "10".into(),
+        resolve_names: true,
+    });
+    h.presenter.options_clicked();
+    assert_eq!(h.view.messages.borrow().len(), 1);
+    assert_eq!(h.presenter.options(), Options::default());
+    assert!(h.settings.options.borrow().is_none());
+}
+
+#[test]
+fn shrinking_max_lru_trims_saved_history() {
+    let mut h = harness();
+    for host in ["1.1.1.1", "2.2.2.2", "3.3.3.3"] {
+        h.presenter.start_stop(host, false);
+        h.stop();
+    }
+    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
+        interval: "1.0".into(),
+        ping_size: "64".into(),
+        max_lru: "2".into(),
+        resolve_names: true,
+    });
+    h.presenter.options_clicked();
+    let saved = h.settings.history.borrow().clone().unwrap();
+    assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["1.1.1.1", "2.2.2.2"]);
+}
+
+#[test]
+fn exit_when_idle_closes() {
+    let mut h = harness();
+    h.presenter.exit();
+    assert!(*h.view.closed.borrow());
+}
+
+#[test]
+fn exit_while_tracing_closes_after_the_trace_ends() {
+    let mut h = harness();
+    h.trace_to_target();
+    h.presenter.exit();
+    assert!(!*h.view.closed.borrow());
+    h.tick_until("closed", |h| *h.view.closed.borrow());
+}

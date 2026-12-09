@@ -106,6 +106,7 @@ fn host_name(cmd: &[u8]) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp)] // exact values are intended
 mod tests {
     use super::*;
 

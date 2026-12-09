@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The passive view port and the view models it renders.
+//!
+//! The view holds no logic (Humble Object): it draws what the presenter
+//! hands it and reports user gestures back as plain calls.
+
+use std::path::PathBuf;
+
+use winmtr_domain::properties::HostProperties;
+
+/// Column headers and default widths (upstream `MTR_COLS`, `MTR_COL_LENGTH`).
+pub const COLUMNS: [(&str, i32); 9] = [
+    ("Hostname", 190),
+    ("Nr", 30),
+    ("Loss %", 50),
+    ("Sent", 40),
+    ("Recv", 40),
+    ("Best", 50),
+    ("Avrg", 50),
+    ("Worst", 50),
+    ("Last", 50),
+];
+
+/// Everything the main window shows, fully formatted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MainViewModel {
+    pub start_label: &'static str,
+    pub start_enabled: bool,
+    pub host_enabled: bool,
+    pub options_enabled: bool,
+    pub status: String,
+    /// One entry per visible hop, cells in [`COLUMNS`] order.
+    pub rows: Vec<[String; 9]>,
+}
+
+/// The Options dialog's fields as text, as the user typed them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionsForm {
+    pub interval: String,
+    pub ping_size: String,
+    pub max_lru: String,
+    pub resolve_names: bool,
+}
+
+/// Which export the user asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportKind {
+    Text,
+    Html,
+}
+
+/// What the presenter needs from the main window.
+pub trait MainView {
+    fn render(&self, model: &MainViewModel);
+    /// Replaces the host combo list; the last entry is always "Clear History".
+    fn show_history(&self, entries: &[String]);
+    fn set_host_text(&self, host: &str);
+    fn show_message(&self, message: &str);
+    fn show_properties(&self, properties: &HostProperties);
+    /// Shows the Options dialog; `None` when cancelled.
+    fn edit_options(&self, current: &OptionsForm) -> Option<OptionsForm>;
+    /// Shows a save dialog; `None` when cancelled.
+    fn ask_export_path(&self, kind: ExportKind) -> Option<PathBuf>;
+    fn close(&self);
+}

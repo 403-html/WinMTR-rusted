@@ -11,4 +11,6 @@
 #[cfg(any(test, feature = "fakes"))]
 pub mod fakes;
 pub mod ports;
+pub mod presenter;
 pub mod session;
+pub mod view;

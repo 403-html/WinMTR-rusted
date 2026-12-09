@@ -56,3 +56,30 @@ impl Sleeper for ThreadSleeper {
         std::thread::sleep(duration);
     }
 }
+
+/// Persistence of options and host history (upstream: `HKCU\Software\WinMTR`).
+pub trait SettingsStore {
+    /// Stored options, or defaults for anything missing or invalid.
+    fn load_options(&self) -> winmtr_domain::options::Options;
+    /// # Errors
+    /// A message describing why the options could not be saved.
+    fn save_options(&self, options: &winmtr_domain::options::Options) -> Result<(), String>;
+    fn load_history(&self, max: u32) -> winmtr_domain::history::HostHistory;
+    /// # Errors
+    /// A message describing why the history could not be saved.
+    fn save_history(&self, history: &winmtr_domain::history::HostHistory) -> Result<(), String>;
+}
+
+/// Plain-text clipboard.
+pub trait Clipboard {
+    /// # Errors
+    /// A message describing why the clipboard could not be set.
+    fn set_text(&self, text: &str) -> Result<(), String>;
+}
+
+/// Writes exported reports.
+pub trait FileSink {
+    /// # Errors
+    /// I/O errors from the file system.
+    fn write(&self, path: &std::path::Path, contents: &str) -> std::io::Result<()>;
+}

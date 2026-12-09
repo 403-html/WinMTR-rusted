@@ -84,3 +84,113 @@ pub struct NoSleep;
 impl Sleeper for NoSleep {
     fn sleep(&self, _duration: Duration) {}
 }
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+use winmtr_domain::history::HostHistory;
+use winmtr_domain::options::Options;
+use winmtr_domain::properties::HostProperties;
+
+use crate::ports::{Clipboard, FileSink, SettingsStore};
+use crate::view::{ExportKind, MainView, MainViewModel, OptionsForm};
+
+/// Settings kept in memory.
+#[derive(Debug, Default)]
+pub struct MemorySettings {
+    pub options: RefCell<Option<Options>>,
+    pub history: RefCell<Option<HostHistory>>,
+}
+
+impl SettingsStore for MemorySettings {
+    fn load_options(&self) -> Options {
+        self.options.borrow().unwrap_or_default()
+    }
+    fn save_options(&self, options: &Options) -> Result<(), String> {
+        *self.options.borrow_mut() = Some(*options);
+        Ok(())
+    }
+    fn load_history(&self, max: u32) -> HostHistory {
+        let stored = self.history.borrow().clone();
+        stored.map_or_else(
+            || HostHistory::new(max),
+            |h| HostHistory::restore(max, h.last_slot(), h.slots().map(|(k, v)| (k, v.to_owned()))),
+        )
+    }
+    fn save_history(&self, history: &HostHistory) -> Result<(), String> {
+        *self.history.borrow_mut() = Some(history.clone());
+        Ok(())
+    }
+}
+
+/// Clipboard kept in memory.
+#[derive(Debug, Default)]
+pub struct MemoryClipboard(pub RefCell<Option<String>>);
+
+impl Clipboard for MemoryClipboard {
+    fn set_text(&self, text: &str) -> Result<(), String> {
+        *self.0.borrow_mut() = Some(text.to_owned());
+        Ok(())
+    }
+}
+
+/// Files kept in memory.
+#[derive(Debug, Default)]
+pub struct MemoryFiles(pub RefCell<Vec<(PathBuf, String)>>);
+
+impl FileSink for MemoryFiles {
+    fn write(&self, path: &Path, contents: &str) -> std::io::Result<()> {
+        self.0.borrow_mut().push((path.to_owned(), contents.to_owned()));
+        Ok(())
+    }
+}
+
+/// A view that records every call and answers dialogs from scripted replies.
+#[derive(Debug, Default)]
+pub struct RecordingView {
+    pub models: RefCell<Vec<MainViewModel>>,
+    pub history: RefCell<Vec<String>>,
+    pub host_text: RefCell<String>,
+    pub messages: RefCell<Vec<String>>,
+    pub properties: RefCell<Vec<HostProperties>>,
+    pub options_reply: RefCell<Option<OptionsForm>>,
+    pub options_shown: RefCell<Vec<OptionsForm>>,
+    pub export_path: RefCell<Option<PathBuf>>,
+    pub closed: RefCell<bool>,
+}
+
+impl RecordingView {
+    /// # Panics
+    /// When nothing has been rendered yet.
+    pub fn last_model(&self) -> MainViewModel {
+        self.models.borrow().last().cloned().expect("nothing rendered")
+    }
+}
+
+impl MainView for RecordingView {
+    fn render(&self, model: &MainViewModel) {
+        self.models.borrow_mut().push(model.clone());
+    }
+    fn show_history(&self, entries: &[String]) {
+        *self.history.borrow_mut() = entries.to_vec();
+    }
+    fn set_host_text(&self, host: &str) {
+        host.clone_into(&mut self.host_text.borrow_mut());
+    }
+    fn show_message(&self, message: &str) {
+        self.messages.borrow_mut().push(message.to_owned());
+    }
+    fn show_properties(&self, properties: &HostProperties) {
+        self.properties.borrow_mut().push(properties.clone());
+    }
+    fn edit_options(&self, current: &OptionsForm) -> Option<OptionsForm> {
+        self.options_shown.borrow_mut().push(current.clone());
+        self.options_reply.borrow_mut().take()
+    }
+    fn ask_export_path(&self, _kind: ExportKind) -> Option<PathBuf> {
+        self.export_path.borrow().clone()
+    }
+    fn close(&self) {
+        *self.closed.borrow_mut() = true;
+    }
+}
