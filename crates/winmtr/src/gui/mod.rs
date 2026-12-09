@@ -17,6 +17,7 @@ use winmtr_app::ports::ThreadSleeper;
 use winmtr_app::presenter::PresenterDeps;
 use winmtr_app::session::SessionDeps;
 use winmtr_domain::cmdline::CommandLine;
+use winmtr_windows::dns::SystemTxt;
 use winmtr_windows::files::FsFiles;
 use winmtr_windows::icmp::IcmpProber;
 use winmtr_windows::registry::{RegistryStore, UPSTREAM_ROOT};
@@ -44,6 +45,7 @@ pub fn run_main(cmd: &CommandLine) -> i32 {
         prober: Arc::new(prober),
         resolver: Arc::new(SystemResolver),
         sleeper: Arc::new(ThreadSleeper),
+        txt: Arc::new(SystemTxt),
     };
     let window = main_window::MainWindow::new();
     let deps = PresenterDeps {

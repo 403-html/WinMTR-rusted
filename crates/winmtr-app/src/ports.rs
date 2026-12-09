@@ -32,6 +32,13 @@ pub trait Resolver: Send + Sync {
     fn reverse(&self, addr: IpAddr) -> Option<String>;
 }
 
+/// DNS TXT queries (used for the AS lookup).
+pub trait TxtLookup: Send + Sync {
+    /// The TXT strings published at `name`; empty when there are none or the
+    /// query failed.
+    fn txt(&self, name: &str) -> Vec<String>;
+}
+
 /// Waiting between probes; abstracted so tests do not sleep.
 pub trait Sleeper: Send + Sync {
     fn sleep(&self, duration: Duration);

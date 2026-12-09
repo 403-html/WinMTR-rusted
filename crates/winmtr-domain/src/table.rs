@@ -3,6 +3,7 @@
 
 use std::net::IpAddr;
 
+use crate::asn::AsInfo;
 use crate::hop::Hop;
 use crate::outcome::ProbeOutcome;
 
@@ -69,6 +70,11 @@ impl HopTable {
     /// Sets a resolved name for a hop (upstream `DnsResolverThread`).
     pub fn set_label(&mut self, ttl: Ttl, label: impl Into<String>) {
         self.hops[ttl.index()].set_label(label);
+    }
+
+    /// Sets the AS a hop's address belongs to.
+    pub fn set_as_info(&mut self, ttl: Ttl, info: AsInfo) {
+        self.hops[ttl.index()].set_as_info(info);
     }
 
     /// Number of hops to display and to keep probing (upstream `GetMax`).

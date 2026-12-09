@@ -21,6 +21,7 @@ const USAGE: &str = concat!(
     "     --numeric, -n. Do not resolve names.\n",
     "     --ipv4, -4. Trace over IPv4 only.\n",
     "     --ipv6, -6. Trace over IPv6 only.\n",
+    "     --aslookup, -z. Show AS numbers (asks Team Cymru's DNS service).\n",
     "     --help, -h. Print this help.\n\n",
     "Settings saved by WinMTR.exe are not used, so results do not depend on them.\n",
     "Exit codes: 0 report printed, 1 host could not be traced, 2 bad usage.\n",
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
     use winmtr_domain::cmdline::CommandLine;
     use winmtr_domain::cycles::Cycles;
     use winmtr_domain::options::Options;
+    use winmtr_windows::dns::SystemTxt;
     use winmtr_windows::icmp::IcmpProber;
     use winmtr_windows::resolver::SystemResolver;
 
@@ -72,6 +74,7 @@ fn main() -> ExitCode {
         prober: Arc::new(prober),
         resolver: Arc::new(SystemResolver),
         sleeper: Arc::new(ThreadSleeper),
+        txt: Arc::new(SystemTxt),
     };
     let request = ReportRequest { host: host.clone(), options, cycles };
     let report = run_report(&request, deps, |addr| {

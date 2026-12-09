@@ -186,6 +186,7 @@ impl MainPresenter {
             max_lru: self.options.max_lru().to_string(),
             resolve_names: self.options.resolve_names(),
             ip_version: self.options.ip_version(),
+            as_lookup: self.options.as_lookup(),
         }
     }
 
@@ -197,7 +198,7 @@ impl MainPresenter {
             atoi(&form.max_lru).into(),
             form.resolve_names,
         )
-        .map(|o| o.with_ip_version(form.ip_version));
+        .map(|o| o.with_ip_version(form.ip_version).with_as_lookup(form.as_lookup));
         match parsed {
             Ok(options) => {
                 self.options = options;

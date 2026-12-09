@@ -72,3 +72,5 @@ Features added after 1.0.0; the plan is in [ROADMAP.md](ROADMAP.md).
 - IPv6 tracing, "IP version" option (`IPVersion` registry value), `-4`/`-6`.
   Automatic keeps upstream's IPv4 behavior for any host that has an IPv4 address.
 - `WinMTR-cli.exe`: command-line report (`-c` cycles), same text table as Copy Text.
+- AS lookup (`ASLookup` registry value, `-z`): off by default, so names, rows and
+  exports stay exactly as upstream unless it is turned on.

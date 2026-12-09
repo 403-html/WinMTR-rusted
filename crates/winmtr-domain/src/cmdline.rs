@@ -22,6 +22,8 @@ pub struct CommandLine {
     pub ip_version: Option<IpVersion>,
     /// `-c`/`--count`: probes per hop for the command-line report (not in upstream).
     pub count: Option<i32>,
+    /// `-z`/`--aslookup`: show the AS of each hop (not in upstream; mtr's `-z`).
+    pub as_lookup: bool,
 }
 
 impl CommandLine {
@@ -51,6 +53,7 @@ impl CommandLine {
                 _ => None,
             },
             count: find_option(&cmd, "count", 'c').map(|v| atoi(&v)),
+            as_lookup: find_option(&cmd, "aslookup", 'z').is_some(),
         }
     }
 }
@@ -66,11 +69,11 @@ fn find_option(cmd: &str, long: &str, short: char) -> Option<String> {
 }
 
 /// Options that take no value, so a host may follow them.
-const FLAGS: [&[u8]; 6] = [b"-n", b"--numeric", b"-4", b"-6", b"--ipv4", b"--ipv6"];
+const FLAGS: [&[u8]; 8] = [b"-n", b"--numeric", b"-4", b"-6", b"--ipv4", b"--ipv6", b"-z", b"--aslookup"];
 
 /// Upstream `GetHostNameParamValue`: the last token is the host unless it
 /// starts with `-`, or the token before it is an option that takes a value
-/// (anything but the flags `-n`/`--numeric` and, new here, `-4`/`-6`/`--ipv4`/`--ipv6`).
+/// (anything but the flags `-n`/`--numeric` and, new here, `-4`/`-6`/`--ipv4`/`--ipv6`/`-z`/`--aslookup`).
 fn host_name(cmd: &[u8]) -> Option<String> {
     // Upstream reads one byte before the buffer; in practice that is the
     // separator after the program name, i.e. a space.
@@ -198,6 +201,15 @@ mod tests {
     fn host_may_follow_an_ip_version_flag() {
         assert_eq!(host("-6 example.org"), Some("example.org".into()));
         assert_eq!(host("-n --ipv4 example.org"), Some("example.org".into()));
+    }
+
+    #[test]
+    fn as_lookup_flag_and_host_after_it() {
+        let c = CommandLine::parse("-z example.org");
+        assert!(c.as_lookup);
+        assert_eq!(c.host.as_deref(), Some("example.org"));
+        assert!(CommandLine::parse("--aslookup -n h").as_lookup);
+        assert!(!CommandLine::parse("h").as_lookup);
     }
 
     #[test]

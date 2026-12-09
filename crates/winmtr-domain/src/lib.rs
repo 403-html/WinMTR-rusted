@@ -9,6 +9,7 @@
 //! only values and rules, performs no I/O and spawns no threads. Every rule is
 //! pinned by a test derived from the upstream WinMTR v0.92 source.
 
+pub mod asn;
 pub mod cmdline;
 pub mod cparse;
 pub mod cycles;

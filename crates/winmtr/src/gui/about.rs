@@ -20,6 +20,7 @@ Options:\n\
      --numeric, -n. Do not resolve names.\n\
      --ipv4, -4. Trace over IPv4 only.\n\
      --ipv6, -6. Trace over IPv6 only.\n\
+     --aslookup, -z. Show AS numbers (asks Team Cymru).\n\
      --help, -h. Print this help.";
 
 fn text_with_ok<P: GuiParent + Clone + 'static>(
@@ -64,7 +65,7 @@ pub fn show_license(parent: &impl GuiParent) {
 
 /// Shown for `-h`/`--help`, before any main window exists.
 pub fn show_help_standalone() -> i32 {
-    let size = (400, 250);
+    let size = (400, 265);
     let wnd = gui::WindowMain::new(gui::WindowMainOpts {
         title: "WinMTR",
         size,
