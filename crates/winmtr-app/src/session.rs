@@ -15,6 +15,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use winmtr_domain::cycles::Cycles;
 use winmtr_domain::options::Options;
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
@@ -57,8 +58,19 @@ enum Update {
 }
 
 impl TraceSession {
-    /// Starts probing `target` with `options`: one worker per TTL 1..=30.
+    /// Starts probing `target` with `options`: one worker per TTL 1..=30,
+    /// until [`stop`](Self::stop).
     pub fn start(target: IpAddr, options: Options, deps: SessionDeps) -> Self {
+        Self::spawn(target, options, None, deps)
+    }
+
+    /// Like [`start`](Self::start), but each worker sends at most `cycles`
+    /// probes and then ends on its own (command-line report mode).
+    pub fn start_cycles(target: IpAddr, options: Options, cycles: Cycles, deps: SessionDeps) -> Self {
+        Self::spawn(target, options, Some(cycles.get()), deps)
+    }
+
+    fn spawn(target: IpAddr, options: Options, cycles: Option<u32>, deps: SessionDeps) -> Self {
         let shared = Arc::new(Shared {
             tracing: AtomicBool::new(true),
             visible_hops: AtomicUsize::new(MAX_HOPS),
@@ -66,7 +78,8 @@ impl TraceSession {
         });
         let (tx, rx) = mpsc::channel();
         for ttl in Ttl::all() {
-            let worker = Worker { ttl, target, options, shared: Arc::clone(&shared), deps: deps.clone() };
+            let worker =
+                Worker { ttl, target, options, cycles, shared: Arc::clone(&shared), deps: deps.clone() };
             let tx = tx.clone();
             std::thread::spawn(move || worker.run(&tx));
         }
@@ -83,6 +96,14 @@ impl TraceSession {
     /// True once all workers and DNS jobs have ended.
     pub fn is_finished(&self) -> bool {
         self.aggregator.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// Blocks until every worker and DNS job has ended, then returns the final table.
+    pub fn wait(mut self) -> HopTable {
+        if let Some(handle) = self.aggregator.take() {
+            let _ = handle.join();
+        }
+        self.snapshot()
     }
 
     /// A consistent copy of the current table.
@@ -103,6 +124,8 @@ struct Worker {
     ttl: Ttl,
     target: IpAddr,
     options: Options,
+    /// Probes to send before ending; `None` means until stopped.
+    cycles: Option<u32>,
     shared: Arc<Shared>,
     deps: SessionDeps,
 }
@@ -110,9 +133,12 @@ struct Worker {
 impl Worker {
     fn run(self, tx: &mpsc::Sender<Update>) {
         let interval = Duration::from_millis(self.options.interval_ms().into());
+        let mut sent = 0_u32;
         while self.shared.tracing.load(Ordering::SeqCst)
             && usize::from(self.ttl.get()) <= self.shared.visible_hops.load(Ordering::SeqCst)
+            && self.cycles.is_none_or(|max| sent < max)
         {
+            sent += 1;
             let outcome =
                 self.deps.prober.probe(self.target, self.ttl, self.options.ping_size(), ECHO_TIMEOUT);
             if tx.send(Update::Probe(self.ttl, outcome)).is_err() {
@@ -245,6 +271,30 @@ mod tests {
         assert_eq!(s.snapshot().hop(ttl(20)).stats().sent(), before);
         s.stop();
         wait_until("finish", || s.is_finished());
+    }
+
+    #[test]
+    fn cycle_limit_sends_exactly_that_many_probes_per_visible_hop_then_ends() {
+        let cycles = Cycles::from_arg(Some(4)).unwrap();
+        let s = TraceSession::start_cycles(
+            TARGET,
+            Options::default(),
+            cycles,
+            deps(three_hop_route(), FakeResolver::default()),
+        );
+        let t = s.wait();
+        assert_eq!(t.visible_hops(), 3);
+        assert!(t.visible().iter().all(|h| h.stats().sent() == 4), "{t:?}");
+    }
+
+    #[test]
+    fn wait_includes_names_resolved_before_the_end() {
+        let resolver = FakeResolver::default().ptr([10, 0, 0, 1], "gw.lan");
+        let cycles = Cycles::from_arg(Some(1)).unwrap();
+        let t =
+            TraceSession::start_cycles(TARGET, Options::default(), cycles, deps(three_hop_route(), resolver))
+                .wait();
+        assert_eq!(t.hop(ttl(1)).display_name(), "gw.lan");
     }
 
     #[test]

@@ -314,6 +314,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "winmtr-cli"
+version = "1.0.0"
+dependencies = [
+ "winmtr-app",
+ "winmtr-domain",
+ "winmtr-windows",
+ "winresource",
+]
+
+[[package]]
 name = "winmtr-domain"
 version = "1.0.0"
 

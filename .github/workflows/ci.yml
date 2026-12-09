@@ -29,6 +29,6 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release -p winmtr --target ${{ matrix.target }}
+      - run: cargo build --release -p winmtr -p winmtr-cli --target ${{ matrix.target }}
       - if: matrix.target == 'i686-pc-windows-msvc'
         run: cargo test --workspace --target ${{ matrix.target }}

@@ -26,13 +26,23 @@ details are in [docs/PORTING_PLAN.md](docs/PORTING_PLAN.md) and
 
 Grab the zip from the [latest release](https://github.com/403-html/WinMTR-rusted/releases/latest).
 Like the original, it has a `WinMTR-64` and a `WinMTR-32` folder (plus `WinMTR-ARM64`),
-each with a single `WinMTR.exe`: no installer, nothing else to install. Not sure which
+each with `WinMTR.exe`: no installer, nothing else to install. Not sure which
 one? Use `WinMTR-64`.
+
+Next to it is `WinMTR-cli.exe`, for when you want the report without the window,
+say for a script or to paste into a support ticket:
+
+```
+WinMTR-cli -c 10 github.com > report.txt
+```
+
+`WinMTR-cli --help` lists the options.
 
 Or build it yourself:
 
 ```
 cargo run --release -p winmtr -- github.com
+cargo run --release -p winmtr-cli -- -c 5 github.com
 ```
 
 Command line, same as the original:

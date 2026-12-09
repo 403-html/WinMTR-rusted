@@ -11,6 +11,7 @@
 
 pub mod cmdline;
 pub mod cparse;
+pub mod cycles;
 pub mod history;
 pub mod hop;
 pub mod ip_version;
