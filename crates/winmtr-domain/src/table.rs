@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The table of hops for one trace and the "how many hops to show" rule.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use crate::hop::Hop;
 use crate::outcome::ProbeOutcome;
@@ -35,16 +35,16 @@ impl Ttl {
 /// All hops of one trace towards `target`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HopTable {
-    target: Ipv4Addr,
+    target: IpAddr,
     hops: Vec<Hop>,
 }
 
 impl HopTable {
-    pub fn new(target: Ipv4Addr) -> Self {
+    pub fn new(target: IpAddr) -> Self {
         Self { target, hops: vec![Hop::default(); MAX_HOPS] }
     }
 
-    pub fn target(&self) -> Ipv4Addr {
+    pub fn target(&self) -> IpAddr {
         self.target
     }
 
@@ -94,14 +94,14 @@ mod tests {
     use super::*;
     use crate::outcome::IcmpError;
 
-    const TARGET: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
     fn ttl(n: u8) -> Ttl {
         Ttl::new(n).unwrap()
     }
 
     fn reply(a: [u8; 4], rtt_ms: u32) -> ProbeOutcome {
-        ProbeOutcome::Reply { from: Ipv4Addr::from(a), rtt_ms }
+        ProbeOutcome::Reply { from: IpAddr::from(a), rtt_ms }
     }
 
     #[test]
@@ -118,7 +118,19 @@ mod tests {
         t.record(ttl(1), reply([10, 0, 0, 1], 3));
         let h = t.hop(ttl(1));
         assert_eq!((h.stats().sent(), h.stats().received()), (1, 1));
-        assert_eq!(h.address(), Some(Ipv4Addr::new(10, 0, 0, 1)));
+        assert_eq!(h.address(), Some(IpAddr::from([10, 0, 0, 1])));
+    }
+
+    #[test]
+    fn ipv6_trace_stops_at_the_ipv6_target() {
+        let target = IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]);
+        let mut t = HopTable::new(target);
+        t.record(
+            ttl(1),
+            ProbeOutcome::Reply { from: IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, 1]), rtt_ms: 1 },
+        );
+        t.record(ttl(2), ProbeOutcome::Reply { from: target, rtt_ms: 9 });
+        assert_eq!(t.visible_hops(), 2);
     }
 
     #[test]

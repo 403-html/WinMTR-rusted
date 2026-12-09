@@ -4,6 +4,7 @@
 //! The view holds no logic (Humble Object): it draws what the presenter
 //! hands it and reports user gestures back as plain calls.
 
+use winmtr_domain::ip_version::IpVersion;
 use winmtr_domain::properties::HostProperties;
 
 /// Column headers and default widths (upstream `MTR_COLS`, `MTR_COL_LENGTH`).
@@ -38,6 +39,7 @@ pub struct OptionsForm {
     pub ping_size: String,
     pub max_lru: String,
     pub resolve_names: bool,
+    pub ip_version: IpVersion,
 }
 
 /// Which export the user asked for.

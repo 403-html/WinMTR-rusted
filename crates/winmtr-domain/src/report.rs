@@ -110,7 +110,7 @@ mod tests {
     use super::*;
     use crate::outcome::ProbeOutcome;
     use crate::table::{HopTable, Ttl};
-    use std::net::Ipv4Addr;
+    use std::net::IpAddr;
 
     fn rows() -> Vec<ReportRow> {
         vec![
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn row_from_unanswered_hop_says_no_response() {
-        let mut t = HopTable::new(Ipv4Addr::new(1, 1, 1, 1));
+        let mut t = HopTable::new(IpAddr::from([1, 1, 1, 1]));
         let ttl = Ttl::new(1).unwrap();
         t.record(ttl, ProbeOutcome::NoReply);
         let row = ReportRow::from_hop(t.hop(ttl));
@@ -149,9 +149,9 @@ mod tests {
 
     #[test]
     fn row_from_answered_hop_copies_statistics() {
-        let mut t = HopTable::new(Ipv4Addr::new(1, 1, 1, 1));
+        let mut t = HopTable::new(IpAddr::from([1, 1, 1, 1]));
         let ttl = Ttl::new(1).unwrap();
-        let from = Ipv4Addr::new(10, 0, 0, 1);
+        let from = IpAddr::from([10, 0, 0, 1]);
         t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 4 });
         t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 8 });
         let row = ReportRow::from_hop(t.hop(ttl));

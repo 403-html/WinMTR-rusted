@@ -7,7 +7,7 @@
 //! through the same channel. The session is finished once every worker and
 //! DNS job has dropped its sender.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -58,7 +58,7 @@ enum Update {
 
 impl TraceSession {
     /// Starts probing `target` with `options`: one worker per TTL 1..=30.
-    pub fn start(target: Ipv4Addr, options: Options, deps: SessionDeps) -> Self {
+    pub fn start(target: IpAddr, options: Options, deps: SessionDeps) -> Self {
         let shared = Arc::new(Shared {
             tracing: AtomicBool::new(true),
             visible_hops: AtomicUsize::new(MAX_HOPS),
@@ -101,7 +101,7 @@ impl Drop for TraceSession {
 /// Probes one TTL in a loop (upstream `TraceThread`).
 struct Worker {
     ttl: Ttl,
-    target: Ipv4Addr,
+    target: IpAddr,
     options: Options,
     shared: Arc<Shared>,
     deps: SessionDeps,
@@ -196,7 +196,7 @@ mod tests {
     use crate::fakes::{FakeNetwork, FakeResolver, NoSleep};
     use std::time::Instant;
 
-    const TARGET: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
     fn deps(net: FakeNetwork, resolver: FakeResolver) -> SessionDeps {
         SessionDeps { prober: Arc::new(net), resolver: Arc::new(resolver), sleeper: Arc::new(NoSleep) }
@@ -227,7 +227,7 @@ mod tests {
             t.visible_hops() == 3 && t.visible().iter().all(|h| h.stats().received() > 0)
         });
         let t = s.snapshot();
-        assert_eq!(t.hop(ttl(1)).address(), Some(Ipv4Addr::new(10, 0, 0, 1)));
+        assert_eq!(t.hop(ttl(1)).address(), Some(IpAddr::from([10, 0, 0, 1])));
         assert_eq!(t.hop(ttl(3)).address(), Some(TARGET));
         s.stop();
         wait_until("finish", || s.is_finished());

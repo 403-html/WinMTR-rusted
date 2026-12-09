@@ -13,6 +13,7 @@ pub mod cmdline;
 pub mod cparse;
 pub mod history;
 pub mod hop;
+pub mod ip_version;
 pub mod options;
 pub mod outcome;
 pub mod properties;

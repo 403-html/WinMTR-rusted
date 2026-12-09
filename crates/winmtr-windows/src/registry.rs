@@ -12,6 +12,7 @@ use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 use winmtr_app::ports::SettingsStore;
 use winmtr_domain::history::HostHistory;
+use winmtr_domain::ip_version::IpVersion;
 use winmtr_domain::options::Options;
 
 /// Upstream's key name.
@@ -51,14 +52,17 @@ impl SettingsStore for RegistryStore {
         let ping_size = dword("PingSize").map_or(i64::from(d.ping_size()), i64::from);
         let max_lru = dword("MaxLRU").map_or(i64::from(d.max_lru()), i64::from);
         let use_dns = dword("UseDNS").map_or(d.resolve_names(), |v| v != 0);
+        // Not an upstream value; absent or unknown means automatic.
+        let ip_version = dword("IPVersion").and_then(IpVersion::from_stored).unwrap_or_default();
         // Each field falls back to its default on its own when out of range.
         let pick = |o: Result<Options, _>| o.ok();
-        Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
+        let options = Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
             let interval = pick(Options::from_stored(interval_ms, 64, 128, true)).unwrap_or(d).interval_ms();
             let size = pick(Options::from_stored(1000, ping_size, 128, true)).unwrap_or(d).ping_size();
             let lru = pick(Options::from_stored(1000, 64, max_lru, true)).unwrap_or(d).max_lru();
             Options::from_stored(interval, size.into(), lru.into(), use_dns).unwrap_or(d)
-        })
+        });
+        options.with_ip_version(ip_version)
     }
 
     fn save_options(&self, options: &Options) -> Result<(), String> {
@@ -67,6 +71,7 @@ impl SettingsStore for RegistryStore {
         set("PingSize", options.ping_size().into())?;
         set("MaxLRU", options.max_lru())?;
         set("UseDNS", u32::from(options.resolve_names()))?;
+        set("IPVersion", options.ip_version().stored())?;
         set("Interval", options.interval_ms())
     }
 
@@ -143,6 +148,18 @@ mod tests {
         assert_eq!(key.get_value::<u32, _>("PingSize").unwrap(), 100);
         assert_eq!(key.get_value::<u32, _>("MaxLRU").unwrap(), 7);
         assert_eq!(key.get_value::<u32, _>("UseDNS").unwrap(), 0);
+    }
+
+    #[test]
+    fn ip_version_round_trips_and_unknown_values_mean_automatic() {
+        let root = TempRoot::new("ipversion");
+        let o = Options::default().with_ip_version(IpVersion::V6);
+        root.store().save_options(&o).unwrap();
+        assert_eq!(root.store().load_options(), o);
+        let key = root.key("Config");
+        assert_eq!(key.get_value::<u32, _>("IPVersion").unwrap(), 6);
+        key.set_value("IPVersion", &5_u32).unwrap();
+        assert_eq!(root.store().load_options().ip_version(), IpVersion::Auto);
     }
 
     #[test]

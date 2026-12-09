@@ -6,6 +6,15 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Added
+- IPv6 tracing over ICMPv6 (`Icmp6SendEcho2`), still without administrator rights.
+  IPv6 addresses can be typed as the host.
+- Options: "IP version" (Automatic, IPv4, IPv6), saved as `IPVersion` next to the
+  upstream settings. Automatic traces over IPv4 when the host has an IPv4 address
+  (as WinMTR did) and falls back to IPv6.
+- Command line: `-4`/`--ipv4` and `-6`/`--ipv6`.
+- A clear message when a host has no address of the chosen IP version.
+
 ## [1.0.0] - 2026-12-09
 
 First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.

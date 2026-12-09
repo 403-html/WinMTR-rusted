@@ -6,6 +6,7 @@
 //! under a hand-written rule. Those semantics are reproduced exactly.
 
 use crate::cparse::{atof, atoi};
+use crate::ip_version::IpVersion;
 
 /// What the command line asked for. Values are raw, as upstream parsed them
 /// with `atof`/`atoi`; validation happens when building `Options`.
@@ -17,6 +18,8 @@ pub struct CommandLine {
     pub ping_size: Option<i32>,
     pub max_lru: Option<i32>,
     pub numeric: bool,
+    /// `-4`/`--ipv4` or `-6`/`--ipv6` (not in upstream). Both or neither: `None`.
+    pub ip_version: Option<IpVersion>,
 }
 
 impl CommandLine {
@@ -37,6 +40,14 @@ impl CommandLine {
             ping_size: find_option(&cmd, "size", 's').map(|v| atoi(&v)),
             max_lru: find_option(&cmd, "maxLRU", 'm').map(|v| atoi(&v)),
             numeric: find_option(&cmd, "numeric", 'n').is_some(),
+            ip_version: match (
+                find_option(&cmd, "ipv4", '4').is_some(),
+                find_option(&cmd, "ipv6", '6').is_some(),
+            ) {
+                (true, false) => Some(IpVersion::V4),
+                (false, true) => Some(IpVersion::V6),
+                _ => None,
+            },
         }
     }
 }
@@ -51,8 +62,12 @@ fn find_option(cmd: &str, long: &str, short: char) -> Option<String> {
     Some(value.split(' ').next().unwrap_or("").to_owned())
 }
 
+/// Options that take no value, so a host may follow them.
+const FLAGS: [&[u8]; 6] = [b"-n", b"--numeric", b"-4", b"-6", b"--ipv4", b"--ipv6"];
+
 /// Upstream `GetHostNameParamValue`: the last token is the host unless it
-/// starts with `-`, or the token before it is an option other than `-n`/`--numeric`.
+/// starts with `-`, or the token before it is an option that takes a value
+/// (anything but the flags `-n`/`--numeric` and, new here, `-4`/`-6`/`--ipv4`/`--ipv6`).
 fn host_name(cmd: &[u8]) -> Option<String> {
     // Upstream reads one byte before the buffer; in practice that is the
     // separator after the program name, i.e. a space.
@@ -99,7 +114,7 @@ fn host_name(cmd: &[u8]) -> Option<String> {
     }
     let accepts_host = match previous.first() {
         None => false,
-        Some(b'-') => previous == b"-n" || previous == b"--numeric",
+        Some(b'-') => FLAGS.contains(&previous.as_slice()),
         Some(_) => true,
     };
     accepts_host.then_some(name)
@@ -166,6 +181,25 @@ mod tests {
     #[test]
     fn numeric_flag_directly_before_host_is_allowed() {
         assert_eq!(host("--numeric 1.2.3.4"), Some("1.2.3.4".into()));
+    }
+
+    #[test]
+    fn ip_version_flags() {
+        assert_eq!(CommandLine::parse("-4 example.org").ip_version, Some(IpVersion::V4));
+        assert_eq!(CommandLine::parse("--ipv6 example.org").ip_version, Some(IpVersion::V6));
+        assert_eq!(CommandLine::parse("-4 -6 example.org").ip_version, None);
+        assert_eq!(CommandLine::parse("example.org").ip_version, None);
+    }
+
+    #[test]
+    fn host_may_follow_an_ip_version_flag() {
+        assert_eq!(host("-6 example.org"), Some("example.org".into()));
+        assert_eq!(host("-n --ipv4 example.org"), Some("example.org".into()));
+    }
+
+    #[test]
+    fn ipv6_literal_is_a_host() {
+        assert_eq!(host("-6 2001:db8::1"), Some("2001:db8::1".into()));
     }
 
     #[test]

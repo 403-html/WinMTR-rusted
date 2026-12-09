@@ -2,7 +2,7 @@
 //! Port traits. Each is small and role-specific (interface segregation).
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use winmtr_domain::outcome::ProbeOutcome;
@@ -11,22 +11,25 @@ use winmtr_domain::table::Ttl;
 /// Upstream `ECHO_REPLY_TIMEOUT`.
 pub const ECHO_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// One ICMP echo request with a given TTL (upstream `IcmpSendEcho` call).
+/// One ICMP (or ICMPv6) echo request with a given TTL / hop limit
+/// (upstream `IcmpSendEcho` call).
 pub trait Prober: Send + Sync {
     /// Sends `payload_size` bytes of `0x20` with the don't-fragment flag and waits
     /// at most `timeout` for an answer.
-    fn probe(&self, target: Ipv4Addr, ttl: Ttl, payload_size: u16, timeout: Duration) -> ProbeOutcome;
+    fn probe(&self, target: IpAddr, ttl: Ttl, payload_size: u16, timeout: Duration) -> ProbeOutcome;
 }
 
-/// Name resolution (IPv4 only, as upstream).
+/// Name resolution, IPv4 and IPv6.
 pub trait Resolver: Send + Sync {
-    /// Forward lookup. Dotted-quad input resolves to itself.
+    /// Forward lookup: every address of `host`, in resolver order. An IP
+    /// literal resolves to itself. Choosing among them is
+    /// [`winmtr_domain::ip_version::IpVersion::pick`]'s job.
     ///
     /// # Errors
     /// [`ResolveError`] when the name cannot be resolved.
-    fn resolve(&self, host: &str) -> Result<Ipv4Addr, ResolveError>;
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError>;
     /// Reverse lookup; `None` when there is no PTR record.
-    fn reverse(&self, addr: Ipv4Addr) -> Option<String>;
+    fn reverse(&self, addr: IpAddr) -> Option<String>;
 }
 
 /// Waiting between probes; abstracted so tests do not sleep.

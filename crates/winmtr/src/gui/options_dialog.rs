@@ -7,6 +7,7 @@ use std::rc::Rc;
 use winsafe::{co, gui, prelude::*};
 
 use winmtr_app::view::OptionsForm;
+use winmtr_domain::ip_version::IpVersion;
 
 use super::about;
 
@@ -28,16 +29,10 @@ fn edit(parent: &gui::WindowModal, text: &str, position: (i32, i32), numeric: bo
     )
 }
 
-/// Shows the dialog; returns the edited fields, or `None` on Cancel.
-pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
-    let wnd = gui::WindowModal::new(gui::WindowModalOpts {
-        title: "Options",
-        size: (376, 250),
-        ..Default::default()
-    });
-
+/// Version lines and the License button (upstream dialog header).
+fn header(parent: &gui::WindowModal) -> gui::Button {
     let _ = gui::Label::new(
-        &wnd,
+        parent,
         gui::LabelOpts {
             text: concat!("WinMTR-rusted v", env!("CARGO_PKG_VERSION"), " is offered under GPL V2"),
             position: (60, 22),
@@ -45,15 +40,15 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
         },
     );
     let _ = gui::Label::new(
-        &wnd,
+        parent,
         gui::LabelOpts {
             text: "A Rust port of WinMTR v0.92 by Appnor MSP.",
             position: (60, 50),
             ..Default::default()
         },
     );
-    let license = gui::Button::new(
-        &wnd,
+    gui::Button::new(
+        parent,
         gui::ButtonOpts {
             text: "&License and Credits",
             position: (122, 100),
@@ -61,7 +56,43 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             height: 23,
             ..Default::default()
         },
-    );
+    )
+}
+
+/// A drop-down list of [`IpVersion::ALL`] with `current` selected.
+fn ip_version_combo(parent: &gui::WindowModal, current: IpVersion, position: (i32, i32)) -> gui::ComboBox {
+    let names: Vec<String> = IpVersion::ALL.iter().map(ToString::to_string).collect();
+    let items: Vec<&str> = names.iter().map(String::as_str).collect();
+    let selected = IpVersion::ALL.iter().position(|v| *v == current).unwrap_or(0);
+    gui::ComboBox::new(
+        parent,
+        gui::ComboBoxOpts {
+            position,
+            width: 120,
+            items: &items,
+            selected_item: u32::try_from(selected).ok(),
+            ..Default::default()
+        },
+    )
+}
+
+fn selected_ip_version(combo: &gui::ComboBox) -> IpVersion {
+    combo
+        .items()
+        .selected_index()
+        .and_then(|i| IpVersion::ALL.get(usize::try_from(i).ok()?).copied())
+        .unwrap_or_default()
+}
+
+/// Shows the dialog; returns the edited fields, or `None` on Cancel.
+pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
+    let wnd = gui::WindowModal::new(gui::WindowModalOpts {
+        title: "Options",
+        size: (376, 280),
+        ..Default::default()
+    });
+
+    let license = header(&wnd);
 
     label(&wnd, "Interval (sec):", (22, 155));
     let interval = edit(&wnd, &current.interval, (118, 151), false);
@@ -79,11 +110,13 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             ..Default::default()
         },
     );
+    label(&wnd, "IP version:", (22, 213));
+    let ip_version = ip_version_combo(&wnd, current.ip_version, (118, 209));
     let ok = gui::Button::new(
         &wnd,
         gui::ButtonOpts {
             text: "&OK",
-            position: (80, 214),
+            position: (80, 244),
             width: 75,
             height: 23,
             ctrl_id: IDOK,
@@ -95,7 +128,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
         &wnd,
         gui::ButtonOpts {
             text: "&Cancel",
-            position: (212, 214),
+            position: (212, 244),
             width: 75,
             height: 23,
             ctrl_id: IDCANCEL,
@@ -118,6 +151,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             ping_size: ping_size.text().unwrap_or_default(),
             max_lru: max_lru.text().unwrap_or_default(),
             resolve_names: resolve.is_checked(),
+            ip_version: selected_ip_version(&ip_version),
         });
         w2.close();
         Ok(())

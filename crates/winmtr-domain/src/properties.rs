@@ -57,16 +57,16 @@ mod tests {
     use super::*;
     use crate::outcome::{IcmpError, ProbeOutcome};
     use crate::table::{HopTable, Ttl};
-    use std::net::Ipv4Addr;
+    use std::net::IpAddr;
 
     fn table() -> (HopTable, Ttl) {
-        (HopTable::new(Ipv4Addr::new(9, 9, 9, 9)), Ttl::new(1).unwrap())
+        (HopTable::new(IpAddr::from([9, 9, 9, 9])), Ttl::new(1).unwrap())
     }
 
     #[test]
     fn alive_hop_shows_name_ip_and_one_decimal_times() {
         let (mut t, ttl) = table();
-        let from = Ipv4Addr::new(10, 0, 0, 1);
+        let from = IpAddr::from([10, 0, 0, 1]);
         t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 3 });
         t.record(ttl, ProbeOutcome::NoReply);
         t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 8 });

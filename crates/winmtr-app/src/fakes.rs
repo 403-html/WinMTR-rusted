@@ -2,7 +2,7 @@
 //! In-memory fakes for every port.
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Duration;
 
 use winmtr_domain::outcome::ProbeOutcome;
@@ -23,8 +23,7 @@ impl FakeNetwork {
         for ttl in Ttl::all() {
             let i = usize::from(ttl.get() - 1).min(hops.len().saturating_sub(1));
             if let Some((addr, rtt_ms)) = hops.get(i) {
-                by_ttl
-                    .insert(ttl.get(), ProbeOutcome::Reply { from: Ipv4Addr::from(*addr), rtt_ms: *rtt_ms });
+                by_ttl.insert(ttl.get(), ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_ms: *rtt_ms });
             }
         }
         Self { by_ttl }
@@ -38,7 +37,7 @@ impl FakeNetwork {
 }
 
 impl Prober for FakeNetwork {
-    fn probe(&self, _target: Ipv4Addr, ttl: Ttl, _size: u16, _timeout: Duration) -> ProbeOutcome {
+    fn probe(&self, _target: IpAddr, ttl: Ttl, _size: u16, _timeout: Duration) -> ProbeOutcome {
         // Yield so that tight loops in tests do not starve other threads.
         std::thread::sleep(Duration::from_millis(1));
         self.by_ttl.get(&ttl.get()).copied().unwrap_or(ProbeOutcome::NoReply)
@@ -48,31 +47,37 @@ impl Prober for FakeNetwork {
 /// A resolver backed by fixed tables.
 #[derive(Debug, Clone, Default)]
 pub struct FakeResolver {
-    pub forward: HashMap<String, Ipv4Addr>,
-    pub reverse: HashMap<Ipv4Addr, String>,
+    pub forward: HashMap<String, Vec<IpAddr>>,
+    pub reverse: HashMap<IpAddr, String>,
 }
 
 impl FakeResolver {
     #[must_use]
-    pub fn host(mut self, name: &str, addr: [u8; 4]) -> Self {
-        self.forward.insert(name.to_owned(), Ipv4Addr::from(addr));
+    pub fn host(self, name: &str, addr: [u8; 4]) -> Self {
+        self.host_addrs(name, &[IpAddr::from(addr)])
+    }
+    /// A host with several addresses, in resolver order.
+    #[must_use]
+    pub fn host_addrs(mut self, name: &str, addrs: &[IpAddr]) -> Self {
+        self.forward.insert(name.to_owned(), addrs.to_vec());
         self
     }
     #[must_use]
     pub fn ptr(mut self, addr: [u8; 4], name: &str) -> Self {
-        self.reverse.insert(Ipv4Addr::from(addr), name.to_owned());
+        self.reverse.insert(IpAddr::from(addr), name.to_owned());
         self
     }
 }
 
 impl Resolver for FakeResolver {
-    fn resolve(&self, host: &str) -> Result<Ipv4Addr, ResolveError> {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError> {
         host.parse()
             .ok()
-            .or_else(|| self.forward.get(host).copied())
+            .map(|a| vec![a])
+            .or_else(|| self.forward.get(host).cloned())
             .ok_or_else(|| ResolveError { host: host.to_owned() })
     }
-    fn reverse(&self, addr: Ipv4Addr) -> Option<String> {
+    fn reverse(&self, addr: IpAddr) -> Option<String> {
         self.reverse.get(&addr).cloned()
     }
 }

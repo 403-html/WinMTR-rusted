@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The result of a single probe, as seen by the domain.
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 /// ICMP failure reasons that upstream turns into a hop label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ impl IcmpError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeOutcome {
     /// Echo reply or TTL-expired-in-transit from `from` after `rtt_ms`.
-    Reply { from: Ipv4Addr, rtt_ms: u32 },
+    Reply { from: IpAddr, rtt_ms: u32 },
     /// An ICMP error status was returned.
     Error(IcmpError),
     /// Nothing came back before the timeout.

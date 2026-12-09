@@ -15,8 +15,8 @@ in Rust.
    same command line, same text/HTML exports, even the same registry keys, so
    your old host history shows up. Odd upstream behaviors are kept on purpose
    (and pinned by tests) until parity is reached.
-2. **Then go further.** IPv6, a CLI mode, more export formats, whatever turns
-   out useful.
+2. **Then go further.** IPv6, a CLI mode, AS numbers per hop: things people
+   asked WinMTR for. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Built test-first, with the rules kept apart from the Windows plumbing. The
 details are in [docs/PORTING_PLAN.md](docs/PORTING_PLAN.md) and
