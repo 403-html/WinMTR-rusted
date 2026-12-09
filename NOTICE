@@ -1,0 +1,20 @@
+WinMTR-rusted
+A Rust port of WinMTR.
+
+This program is a derivative work of WinMTR v0.92
+(https://github.com/WinMTR/WinMTR-Official), which is distributed under the
+GNU General Public License, version 2.
+
+Original WinMTR copyright notices:
+  WinMTR 0.9 (c) 2010-2011 Appnor MSP
+  Started in 2000 by Vasile Laurentiu Stanimir as a clone of Matt's Traceroute (MTR).
+  Command-line host support (v0.1b) by Silviu Simen.
+  Maintained by Dragos Manac.
+
+The Rust port is likewise distributed under the terms of the GNU General
+Public License, version 2 only (GPL-2.0-only), the same terms as upstream.
+See the LICENSE file for the full text.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
