@@ -19,3 +19,16 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
+  release-targets:
+    # Same builds the Release workflow makes, so a tag never fails on them.
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        target: [i686-pc-windows-msvc, aarch64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release -p winmtr --target ${{ matrix.target }}
+      - if: matrix.target == 'i686-pc-windows-msvc'
+        run: cargo test --workspace --target ${{ matrix.target }}
