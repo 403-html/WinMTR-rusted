@@ -6,9 +6,9 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-09
+## [1.0.0] - 2026-12-09
 
-First release of the Rust port of WinMTR v0.92.
+First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 
 ### Added
 - Traceroute and ping per hop over ICMP (`IcmpSendEcho`), no administrator rights needed.
@@ -16,6 +16,7 @@ First release of the Rust port of WinMTR v0.92.
   hop table (Hostname, Nr, Loss %, Sent, Recv, Best, Avrg, Worst, Last), status bar.
 - Copy text/HTML to the clipboard, export to `.txt` and `.html` in the original formats.
 - Host properties on double-click, Options dialog, License & Credits, `--help`.
+- Status bar shows "Resolving host ..." while looking up a name; focus returns to the host box after a trace.
 - Same command line as the original: `--interval/-i`, `--size/-s`, `--maxLRU/-m`,
   `--numeric/-n`, `--help/-h`, and a host to start tracing right away.
 - Settings and host history stored in the same registry keys as the original, so an
@@ -27,5 +28,5 @@ First release of the Rust port of WinMTR v0.92.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/403-html/WinMTR-rusted/releases/tag/v0.1.0
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/403-html/WinMTR-rusted/releases/tag/v1.0.0

@@ -1,6 +1,6 @@
 # 5. Versioning and releases
 
-Status: proposed (2026-12-09)
+Status: accepted (2026-12-09); first release is 1.0.0, as parity was signed off
 
 ## Context
 Upstream's last release is WinMTR v0.92. The port is a new program with its own
@@ -8,7 +8,7 @@ history, so reusing upstream's numbers (or continuing as 0.93) would suggest it
 is an upstream release, which it is not.
 
 ## Decision
-- WinMTR-rusted uses its own [SemVer](https://semver.org/) line, starting at 0.1.0.
+- WinMTR-rusted uses its own [SemVer](https://semver.org/) line, starting at 1.0.0 (parity reached before the first release).
   The upstream base ("based on WinMTR v0.92") is stated in the About text, the
   release notes and the README, never in the version number.
 - 0.x while working toward full parity; 1.0.0 is declared when milestone 1 (1:1 parity)
