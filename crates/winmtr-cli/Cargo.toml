@@ -1,0 +1,23 @@
+[package]
+name = "winmtr-cli"
+description = "WinMTR-rusted command-line report: trace a host and print the statistics to the console."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "WinMTR-cli"
+path = "src/main.rs"
+
+[dependencies]
+winmtr-domain = { path = "../winmtr-domain" }
+winmtr-app = { path = "../winmtr-app" }
+winmtr-windows = { path = "../winmtr-windows" }
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

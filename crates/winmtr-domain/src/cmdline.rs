@@ -20,6 +20,8 @@ pub struct CommandLine {
     pub numeric: bool,
     /// `-4`/`--ipv4` or `-6`/`--ipv6` (not in upstream). Both or neither: `None`.
     pub ip_version: Option<IpVersion>,
+    /// `-c`/`--count`: probes per hop for the command-line report (not in upstream).
+    pub count: Option<i32>,
 }
 
 impl CommandLine {
@@ -48,6 +50,7 @@ impl CommandLine {
                 (false, true) => Some(IpVersion::V6),
                 _ => None,
             },
+            count: find_option(&cmd, "count", 'c').map(|v| atoi(&v)),
         }
     }
 }
@@ -195,6 +198,14 @@ mod tests {
     fn host_may_follow_an_ip_version_flag() {
         assert_eq!(host("-6 example.org"), Some("example.org".into()));
         assert_eq!(host("-n --ipv4 example.org"), Some("example.org".into()));
+    }
+
+    #[test]
+    fn count_option() {
+        let c = CommandLine::parse("-c 5 example.org");
+        assert_eq!((c.count, c.host.as_deref()), (Some(5), Some("example.org")));
+        assert_eq!(CommandLine::parse("--count 3 -n h").count, Some(3));
+        assert_eq!(CommandLine::parse("h").count, None);
     }
 
     #[test]

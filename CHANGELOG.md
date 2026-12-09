@@ -14,6 +14,10 @@ and are independent of upstream WinMTR's version numbers; see
   (as WinMTR did) and falls back to IPv6.
 - Command line: `-4`/`--ipv4` and `-6`/`--ipv6`.
 - A clear message when a host has no address of the chosen IP version.
+- `WinMTR-cli.exe`, a command-line report: `WinMTR-cli -c 10 example.com` traces the
+  host 10 times per hop and prints the same text table as Copy Text, then exits
+  (exit code 0 report printed, 1 host could not be traced, 2 bad usage). Takes the
+  window's options (`-i`, `-s`, `-n`, `-4`, `-6`) but not its saved settings.
 
 ## [1.0.0] - 2026-12-09
 

@@ -4,7 +4,7 @@ name: Release
 # a GitHub release with 64-bit, 32-bit and ARM64 builds, like upstream's zip.
 #
 # Code signing (docs/CODE_SIGNING.md): when the repository variable
-# SIGNPATH_ORGANIZATION_ID is set, the `sign` job sends all three exes to
+# SIGNPATH_ORGANIZATION_ID is set, the `sign` job sends all the exes to
 # SignPath in one request, which waits for manual approval there (and in the
 # `release-signing` environment, if it has required reviewers). Without the
 # variable the job is skipped and the release is published unsigned.
@@ -41,12 +41,13 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.target == 'x86_64-pc-windows-msvc'
         run: cargo test --workspace --release
-      - run: cargo build --release -p winmtr --target ${{ matrix.target }}
+      - run: cargo build --release -p winmtr -p winmtr-cli --target ${{ matrix.target }}
       - name: Stage files
         shell: bash
         run: |
           mkdir -p "dist/${{ matrix.folder }}"
-          cp "target/${{ matrix.target }}/release/WinMTR.exe" README.md LICENSE NOTICE "dist/${{ matrix.folder }}/"
+          cp "target/${{ matrix.target }}/release/WinMTR.exe" "target/${{ matrix.target }}/release/WinMTR-cli.exe" \
+            README.md LICENSE NOTICE "dist/${{ matrix.folder }}/"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.folder }}
@@ -114,6 +115,7 @@ jobs:
           (cd dist && zip -r9 "../${name}.zip" WinMTR-64 WinMTR-32 WinMTR-ARM64)
           for f in WinMTR-64 WinMTR-32 WinMTR-ARM64; do
             cp "dist/$f/WinMTR.exe" "${name}-${f#WinMTR-}.exe"
+            cp "dist/$f/WinMTR-cli.exe" "${name}-${f#WinMTR-}-cli.exe"
           done
           sha256sum "${name}"* > SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -132,8 +134,9 @@ jobs:
 
           ### Download
           Get `WinMTR-rusted-<version>.zip`: it holds `WinMTR-64`, `WinMTR-32` and `WinMTR-ARM64`
-          folders, each with a single `WinMTR.exe` that needs no installation. If you don't know
-          which one you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
+          folders, each with `WinMTR.exe` (the window) and `WinMTR-cli.exe` (command-line report,
+          `WinMTR-cli -c 10 example.com`). Nothing needs installing. If you don't know which folder
+          you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
 
           Based on [WinMTR v0.92](https://github.com/WinMTR/WinMTR-Official). GPL-2.0-only.
           See the [Code signing policy](https://github.com/403-html/WinMTR-rusted#code-signing-policy).

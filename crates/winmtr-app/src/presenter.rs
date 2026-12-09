@@ -20,6 +20,7 @@ use winmtr_domain::table::HopTable;
 
 use crate::ports::{Clipboard, FileSink, SettingsStore};
 use crate::session::{SessionDeps, TraceSession};
+use crate::target::resolve_target;
 use crate::view::{ExportKind, MainView, MainViewModel, OptionsForm};
 
 /// Status-bar product line (upstream `IDS_STRING_SB_NAME`, re-attributed).
@@ -120,21 +121,14 @@ impl MainPresenter {
             self.status_override = Some(format!("Resolving host {host}..."));
             self.render();
         }
-        let version = self.options.ip_version();
-        let resolved = self.deps.session.resolver.resolve(host);
+        let resolved = resolve_target(self.deps.session.resolver.as_ref(), host, self.options.ip_version());
         if self.status_override.take().is_some() {
             self.render();
         }
-        let target = match resolved.map(|addrs| version.pick(&addrs)) {
-            Ok(Some(target)) => target,
-            // The name exists, but not in the forced family. Windows also hides
-            // AAAA records on machines without IPv6 connectivity.
-            Ok(None) => {
-                self.deps.view.show_message(&format!("No {version} address found for {host}."));
-                return;
-            }
-            Err(_) => {
-                self.deps.view.show_message("Unable to resolve hostname.");
+        let target = match resolved {
+            Ok(target) => target,
+            Err(err) => {
+                self.deps.view.show_message(&err.to_string());
                 return;
             }
         };
