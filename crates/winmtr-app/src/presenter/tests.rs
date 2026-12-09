@@ -77,7 +77,7 @@ fn initial_render_is_idle_with_product_status_and_history_list() {
         ("Start", true, true, true)
     );
     assert_eq!(m.status, PRODUCT_LINE);
-    assert!(m.rows.is_empty());
+    assert_eq!(m.rows, Vec::<[String; 9]>::new());
     assert_eq!(*h.view.history.borrow(), vec![CLEAR_HISTORY.to_owned()]);
 }
 
@@ -118,7 +118,7 @@ fn starting_clears_the_previous_rows() {
     h.trace_to_target();
     h.stop();
     h.presenter.start_stop("dns.google", false);
-    assert!(h.view.last_model().rows.is_empty());
+    assert_eq!(h.view.last_model().rows, Vec::<[String; 9]>::new());
     h.stop();
 }
 
@@ -187,7 +187,7 @@ fn command_line_overrides_stored_options() {
 fn double_click_shows_properties_only_while_tracing() {
     let mut h = harness();
     h.presenter.row_activated(0);
-    assert!(h.view.properties.borrow().is_empty());
+    assert_eq!(h.view.properties.borrow().len(), 0);
     h.trace_to_target();
     h.presenter.row_activated(2);
     assert_eq!(h.view.properties.borrow()[0].ip, "8.8.8.8");
@@ -225,7 +225,7 @@ fn export_writes_to_the_chosen_file_and_does_nothing_when_cancelled() {
     h.trace_to_target();
     h.stop();
     h.presenter.export(ExportKind::Text);
-    assert!(h.files.0.borrow().is_empty());
+    assert_eq!(h.files.0.borrow().len(), 0);
     *h.view.export_path.borrow_mut() = Some(PathBuf::from("out.html"));
     h.presenter.export(ExportKind::Html);
     let files = h.files.0.borrow();
