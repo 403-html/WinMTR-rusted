@@ -1,0 +1,29 @@
+[package]
+name = "winmtr-windows"
+description = "Windows adapters for WinMTR: ICMP prober, DNS resolver, registry settings, clipboard, files."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+winmtr-domain = { path = "../winmtr-domain" }
+winmtr-app = { path = "../winmtr-app" }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+] }
+
+[dev-dependencies]
+winmtr-app = { path = "../winmtr-app", features = ["fakes"] }
+
+[lints]
+workspace = true
