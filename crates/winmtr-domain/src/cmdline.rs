@@ -5,6 +5,8 @@
 //! `"--name "` / `"-x "` substrings and takes the last token as the host
 //! under a hand-written rule. Those semantics are reproduced exactly.
 
+use crate::cparse::{atof, atoi};
+
 /// What the command line asked for. Values are raw, as upstream parsed them
 /// with `atof`/`atoi`; validation happens when building `Options`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -101,32 +103,6 @@ fn host_name(cmd: &[u8]) -> Option<String> {
         Some(_) => true,
     };
     accepts_host.then_some(name)
-}
-
-/// C `atoi`: optional whitespace and sign, then leading digits; 0 if none.
-fn atoi(s: &str) -> i32 {
-    let s = s.trim_start();
-    let (sign, digits) = match s.as_bytes().first() {
-        Some(b'-') => (-1, &s[1..]),
-        Some(b'+') => (1, &s[1..]),
-        _ => (1, s),
-    };
-    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
-    digits[..end].parse::<i32>().map_or(0, |v| sign * v)
-}
-
-/// C `atof`: the longest numeric prefix (`[sign]digits[.digits][e[sign]digits]`); 0.0 if none.
-fn atof(s: &str) -> f64 {
-    let s = s.trim_start();
-    (1..=s.len())
-        .rev()
-        .filter(|&end| s.is_char_boundary(end))
-        .find_map(|end| {
-            let prefix = &s[..end];
-            let plain = prefix.bytes().all(|b| b.is_ascii_digit() || b".+-eE".contains(&b));
-            if plain { prefix.parse::<f64>().ok() } else { None }
-        })
-        .unwrap_or(0.0)
 }
 
 #[cfg(test)]
