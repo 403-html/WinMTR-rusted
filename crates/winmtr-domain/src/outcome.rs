@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The result of a single probe, as seen by the domain.
+
+use std::net::Ipv4Addr;
+
+/// ICMP failure reasons that upstream turns into a hop label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IcmpError {
+    BufferTooSmall,
+    DestinationNetUnreachable,
+    DestinationHostUnreachable,
+    DestinationProtocolUnreachable,
+    DestinationPortUnreachable,
+    NoResources,
+    BadOption,
+    HardwareError,
+    PacketTooBig,
+    RequestTimedOut,
+    BadRequest,
+    BadRoute,
+    TtlExpiredReassembly,
+    ParameterProblem,
+    SourceQuench,
+    OptionTooBig,
+    BadDestination,
+    GeneralFailure,
+}
+
+impl IcmpError {
+    /// The exact text upstream shows in the Hostname column.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::BufferTooSmall => "Reply buffer too small.",
+            Self::DestinationNetUnreachable => "Destination network unreachable.",
+            Self::DestinationHostUnreachable => "Destination host unreachable.",
+            Self::DestinationProtocolUnreachable => "Destination protocol unreachable.",
+            Self::DestinationPortUnreachable => "Destination port unreachable.",
+            Self::NoResources => "Insufficient IP resources were available.",
+            Self::BadOption => "Bad IP option was specified.",
+            Self::HardwareError => "Hardware error occurred.",
+            Self::PacketTooBig => "Packet was too big.",
+            Self::RequestTimedOut => "Request timed out.",
+            Self::BadRequest => "Bad request.",
+            Self::BadRoute => "Bad route.",
+            Self::TtlExpiredReassembly => "The time to live expired during fragment reassembly.",
+            Self::ParameterProblem => "Parameter problem.",
+            Self::SourceQuench => {
+                "Datagrams are arriving too fast to be processed and datagrams may have been discarded."
+            }
+            Self::OptionTooBig => "An IP option was too big.",
+            Self::BadDestination => "Bad destination.",
+            Self::GeneralFailure => "General failure.",
+        }
+    }
+}
+
+/// What happened to one probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// Echo reply or TTL-expired-in-transit from `from` after `rtt_ms`.
+    Reply { from: Ipv4Addr, rtt_ms: u32 },
+    /// An ICMP error status was returned.
+    Error(IcmpError),
+    /// Nothing came back before the timeout.
+    NoReply,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::IcmpError::*;
+
+    #[test]
+    fn messages_match_upstream_text() {
+        let cases = [
+            (BufferTooSmall, "Reply buffer too small."),
+            (
+                DestinationNetUnreachable,
+                "Destination network unreachable.",
+            ),
+            (DestinationHostUnreachable, "Destination host unreachable."),
+            (
+                DestinationProtocolUnreachable,
+                "Destination protocol unreachable.",
+            ),
+            (DestinationPortUnreachable, "Destination port unreachable."),
+            (NoResources, "Insufficient IP resources were available."),
+            (BadOption, "Bad IP option was specified."),
+            (HardwareError, "Hardware error occurred."),
+            (PacketTooBig, "Packet was too big."),
+            (RequestTimedOut, "Request timed out."),
+            (BadRequest, "Bad request."),
+            (BadRoute, "Bad route."),
+            (
+                TtlExpiredReassembly,
+                "The time to live expired during fragment reassembly.",
+            ),
+            (ParameterProblem, "Parameter problem."),
+            (
+                SourceQuench,
+                "Datagrams are arriving too fast to be processed and datagrams may have been discarded.",
+            ),
+            (OptionTooBig, "An IP option was too big."),
+            (BadDestination, "Bad destination."),
+            (GeneralFailure, "General failure."),
+        ];
+        for (err, text) in cases {
+            assert_eq!(err.message(), text, "{err:?}");
+        }
+    }
+}

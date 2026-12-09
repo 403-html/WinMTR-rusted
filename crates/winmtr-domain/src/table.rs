@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! The table of hops for one trace and the "how many hops to show" rule.
+
+use std::net::Ipv4Addr;
+
+use crate::hop::Hop;
+use crate::outcome::ProbeOutcome;
+
+/// Upstream traces TTL 1..=30 (`MAX_HOPS`).
+pub const MAX_TTL: u8 = 30;
+/// Number of hop slots in a table.
+pub const MAX_HOPS: usize = MAX_TTL as usize;
+
+/// A time-to-live value in `1..=MAX_HOPS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ttl(u8);
+
+impl Ttl {
+    /// Returns `None` outside `1..=MAX_HOPS`.
+    pub fn new(value: u8) -> Option<Self> {
+        (1..=MAX_TTL).contains(&value).then_some(Self(value))
+    }
+    pub fn get(self) -> u8 {
+        self.0
+    }
+    /// All TTLs a trace probes, in order.
+    pub fn all() -> impl Iterator<Item = Ttl> {
+        (1..=MAX_TTL).map(Ttl)
+    }
+    fn index(self) -> usize {
+        usize::from(self.0) - 1
+    }
+}
+
+/// All hops of one trace towards `target`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopTable {
+    target: Ipv4Addr,
+    hops: Vec<Hop>,
+}
+
+impl HopTable {
+    pub fn new(target: Ipv4Addr) -> Self {
+        Self {
+            target,
+            hops: vec![Hop::default(); MAX_HOPS],
+        }
+    }
+
+    pub fn target(&self) -> Ipv4Addr {
+        self.target
+    }
+
+    pub fn hop(&self, ttl: Ttl) -> &Hop {
+        &self.hops[ttl.index()]
+    }
+
+    /// Folds one probe outcome into the hop (upstream `TraceThread` body).
+    pub fn record(&mut self, ttl: Ttl, outcome: ProbeOutcome) {
+        let hop = &mut self.hops[ttl.index()];
+        hop.stats_mut().record_sent();
+        match outcome {
+            ProbeOutcome::Reply { from, rtt_ms } => {
+                hop.stats_mut().record_reply(rtt_ms);
+                hop.discover_address(from);
+            }
+            ProbeOutcome::Error(err) => hop.set_label(err.message()),
+            ProbeOutcome::NoReply => {}
+        }
+    }
+
+    /// Sets a resolved name for a hop (upstream `DnsResolverThread`).
+    pub fn set_label(&mut self, ttl: Ttl, label: impl Into<String>) {
+        self.hops[ttl.index()].set_label(label);
+    }
+
+    /// Number of hops to display and to keep probing (upstream `GetMax`).
+    pub fn visible_hops(&self) -> usize {
+        let addr = |i: usize| self.hops[i].address();
+        let mut max = (0..MAX_HOPS)
+            .find(|&i| addr(i) == Some(self.target))
+            .map_or(MAX_HOPS, |i| i + 1);
+        if max == MAX_HOPS {
+            while max > 1 && addr(max - 1).is_some() && addr(max - 1) == addr(max - 2) {
+                max -= 1;
+            }
+        }
+        max
+    }
+
+    /// The hops to display, in TTL order.
+    pub fn visible(&self) -> &[Hop] {
+        &self.hops[..self.visible_hops()]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outcome::IcmpError;
+
+    const TARGET: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+
+    fn ttl(n: u8) -> Ttl {
+        Ttl::new(n).unwrap()
+    }
+
+    fn reply(a: [u8; 4], rtt_ms: u32) -> ProbeOutcome {
+        ProbeOutcome::Reply {
+            from: Ipv4Addr::from(a),
+            rtt_ms,
+        }
+    }
+
+    #[test]
+    fn ttl_is_bounded_to_1_through_30() {
+        assert!(Ttl::new(0).is_none());
+        assert!(Ttl::new(31).is_none());
+        assert_eq!(Ttl::new(30).map(Ttl::get), Some(30));
+        assert_eq!(Ttl::all().count(), 30);
+    }
+
+    #[test]
+    fn reply_counts_sent_and_received_and_discovers_address() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 3));
+        let h = t.hop(ttl(1));
+        assert_eq!((h.stats().sent(), h.stats().received()), (1, 1));
+        assert_eq!(h.address(), Some(Ipv4Addr::new(10, 0, 0, 1)));
+    }
+
+    #[test]
+    fn no_reply_counts_only_sent() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(2), ProbeOutcome::NoReply);
+        let h = t.hop(ttl(2));
+        assert_eq!((h.stats().sent(), h.stats().received()), (1, 0));
+        assert_eq!(h.display_name(), "");
+    }
+
+    #[test]
+    fn error_counts_sent_and_labels_the_hop() {
+        let mut t = HopTable::new(TARGET);
+        t.record(
+            ttl(3),
+            ProbeOutcome::Error(IcmpError::DestinationHostUnreachable),
+        );
+        let h = t.hop(ttl(3));
+        assert_eq!((h.stats().sent(), h.stats().received()), (1, 0));
+        assert_eq!(h.display_name(), "Destination host unreachable.");
+    }
+
+    #[test]
+    fn visible_hops_defaults_to_30_when_nothing_answered() {
+        assert_eq!(HopTable::new(TARGET).visible_hops(), 30);
+    }
+
+    #[test]
+    fn visible_hops_stops_at_first_hop_that_is_the_target() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 1));
+        t.record(ttl(4), reply([8, 8, 8, 8], 9));
+        t.record(ttl(5), reply([8, 8, 8, 8], 9));
+        assert_eq!(t.visible_hops(), 4);
+        assert_eq!(t.visible().len(), 4);
+    }
+
+    #[test]
+    fn visible_hops_trims_trailing_repeats_when_target_never_answers() {
+        // Target filters echo, last router keeps answering TTL-expired for every higher TTL.
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 1));
+        for n in 2..=30 {
+            t.record(ttl(n), reply([10, 0, 0, 2], 1));
+        }
+        assert_eq!(t.visible_hops(), 2);
+    }
+
+    #[test]
+    fn trailing_trim_does_not_collapse_unanswered_hops() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 1));
+        assert_eq!(t.visible_hops(), 30);
+    }
+
+    #[test]
+    fn upstream_quirk_target_at_ttl_30_still_gets_trailing_trim() {
+        // GetMax runs the trim whenever max == MAX_HOPS, including a target found at TTL 30.
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(29), reply([8, 8, 8, 8], 1));
+        t.record(ttl(30), reply([8, 8, 8, 8], 1));
+        assert_eq!(t.visible_hops(), 29);
+    }
+}
