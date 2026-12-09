@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! IPv4 name resolution through the system resolver.
+//! IPv4 and IPv6 name resolution through the system resolver.
 #![allow(unsafe_code)] // FFI boundary for getnameinfo.
 
-use std::net::{Ipv4Addr, ToSocketAddrs};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::Once;
 
 use windows::Win32::Networking::WinSock::{
-    AF_INET, GetNameInfoW, IN_ADDR, IN_ADDR_0, NI_MAXHOST, NI_NAMEREQD, SOCKADDR, SOCKADDR_IN, WSADATA,
-    WSAStartup, socklen_t,
+    GetNameInfoW, NI_MAXHOST, NI_NAMEREQD, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6, WSADATA, WSAStartup,
+    socklen_t,
 };
+
+use crate::sockaddr;
 
 use winmtr_app::ports::{ResolveError, Resolver};
 
@@ -16,36 +18,34 @@ use winmtr_app::ports::{ResolveError, Resolver};
 pub struct SystemResolver;
 
 impl Resolver for SystemResolver {
-    fn resolve(&self, host: &str) -> Result<Ipv4Addr, ResolveError> {
-        if let Ok(addr) = host.parse::<Ipv4Addr>() {
-            return Ok(addr);
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError> {
+        if let Ok(addr) = host.parse::<IpAddr>() {
+            return Ok(vec![addr]);
         }
-        (host, 0)
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut addrs| {
-                addrs.find_map(|a| match a.ip() {
-                    std::net::IpAddr::V4(v4) => Some(v4),
-                    std::net::IpAddr::V6(_) => None,
-                })
-            })
-            .ok_or_else(|| ResolveError { host: host.to_owned() })
+        let mut addrs: Vec<IpAddr> =
+            (host, 0).to_socket_addrs().map(|a| a.map(|sa| sa.ip()).collect()).unwrap_or_default();
+        addrs.dedup();
+        if addrs.is_empty() {
+            return Err(ResolveError { host: host.to_owned() });
+        }
+        Ok(addrs)
     }
 
-    fn reverse(&self, addr: Ipv4Addr) -> Option<String> {
+    fn reverse(&self, addr: IpAddr) -> Option<String> {
         ensure_winsock();
-        let sa = SOCKADDR_IN {
-            sin_family: AF_INET,
-            sin_port: 0,
-            sin_addr: IN_ADDR { S_un: IN_ADDR_0 { S_addr: u32::from_ne_bytes(addr.octets()) } },
-            sin_zero: [0; 8],
+        let (v4, v6) = (addr_v4(addr), addr_v6(addr));
+        let (sa, len): (*const SOCKADDR, usize) = match (&v4, &v6) {
+            (Some(sa), _) => ((&raw const *sa).cast(), size_of::<SOCKADDR_IN>()),
+            (_, Some(sa)) => ((&raw const *sa).cast(), size_of::<SOCKADDR_IN6>()),
+            _ => return None,
         };
         let mut host = [0_u16; NI_MAXHOST as usize];
-        // SAFETY: `sa` is a valid SOCKADDR_IN of the size passed; `host` is a writable buffer.
+        // SAFETY: `sa` points to a live SOCKADDR_IN or SOCKADDR_IN6 of the size
+        // passed; `host` is a writable buffer.
         let rc = unsafe {
             GetNameInfoW(
-                (&raw const sa).cast::<SOCKADDR>(),
-                socklen_t(i32::try_from(size_of::<SOCKADDR_IN>()).ok()?),
+                sa,
+                socklen_t(i32::try_from(len).ok()?),
                 Some(&mut host),
                 None,
                 i32::try_from(NI_NAMEREQD).ok()?,
@@ -56,6 +56,20 @@ impl Resolver for SystemResolver {
         }
         let len = host.iter().position(|&c| c == 0).unwrap_or(host.len());
         Some(String::from_utf16_lossy(&host[..len]))
+    }
+}
+
+fn addr_v4(addr: IpAddr) -> Option<SOCKADDR_IN> {
+    match addr {
+        IpAddr::V4(a) => Some(sockaddr::v4(a)),
+        IpAddr::V6(_) => None,
+    }
+}
+
+fn addr_v6(addr: IpAddr) -> Option<SOCKADDR_IN6> {
+    match addr {
+        IpAddr::V6(a) => Some(sockaddr::v6(a)),
+        IpAddr::V4(_) => None,
     }
 }
 
@@ -73,14 +87,19 @@ fn ensure_winsock() {
 mod tests {
     use super::*;
 
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
     #[test]
-    fn dotted_quad_resolves_to_itself() {
-        assert_eq!(SystemResolver.resolve("10.1.2.3"), Ok(Ipv4Addr::new(10, 1, 2, 3)));
+    fn ip_literals_resolve_to_themselves() {
+        assert_eq!(SystemResolver.resolve("10.1.2.3"), Ok(vec![IpAddr::from([10, 1, 2, 3])]));
+        assert_eq!(SystemResolver.resolve("2001:db8::1"), Ok(vec!["2001:db8::1".parse().unwrap()]));
     }
 
     #[test]
     fn localhost_resolves_to_loopback() {
-        assert_eq!(SystemResolver.resolve("localhost"), Ok(Ipv4Addr::LOCALHOST));
+        let addrs = SystemResolver.resolve("localhost").unwrap();
+        assert!(addrs.iter().all(IpAddr::is_loopback), "{addrs:?}");
+        assert!(addrs.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)), "{addrs:?}");
     }
 
     #[test]
@@ -90,6 +109,11 @@ mod tests {
 
     #[test]
     fn loopback_has_a_reverse_name() {
-        assert!(SystemResolver.reverse(Ipv4Addr::LOCALHOST).is_some_and(|n| !n.is_empty()));
+        assert!(SystemResolver.reverse(Ipv4Addr::LOCALHOST.into()).is_some_and(|n| !n.is_empty()));
+    }
+
+    #[test]
+    fn ipv6_loopback_has_a_reverse_name() {
+        assert!(SystemResolver.reverse(Ipv6Addr::LOCALHOST.into()).is_some_and(|n| !n.is_empty()));
     }
 }

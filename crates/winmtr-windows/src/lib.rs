@@ -17,3 +17,5 @@ pub mod icmp;
 pub mod registry;
 #[cfg(windows)]
 pub mod resolver;
+#[cfg(windows)]
+mod sockaddr;

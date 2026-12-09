@@ -4,6 +4,7 @@
 use std::fmt;
 
 use crate::cmdline::CommandLine;
+use crate::ip_version::IpVersion;
 
 /// Largest payload upstream can send (its request buffer is 8192 bytes).
 pub const MAX_PING_SIZE: u16 = 8192;
@@ -17,6 +18,7 @@ pub struct Options {
     ping_size: u16,
     max_lru: u32,
     resolve_names: bool,
+    ip_version: IpVersion,
 }
 
 /// Why a value was rejected.
@@ -49,9 +51,16 @@ impl fmt::Display for OptionsError {
 impl std::error::Error for OptionsError {}
 
 impl Default for Options {
-    /// Upstream defaults: 1.0 s interval, 64 bytes, 128 LRU hosts, resolve names.
+    /// Upstream defaults: 1.0 s interval, 64 bytes, 128 LRU hosts, resolve names;
+    /// automatic IP version (IPv4 first, as upstream).
     fn default() -> Self {
-        Self { interval_ms: 1000, ping_size: 64, max_lru: 128, resolve_names: true }
+        Self {
+            interval_ms: 1000,
+            ping_size: 64,
+            max_lru: 128,
+            resolve_names: true,
+            ip_version: IpVersion::Auto,
+        }
     }
 }
 
@@ -80,7 +89,7 @@ impl Options {
         // Upstream stores `(DWORD)(interval * 1000)`, i.e. truncation to whole ms.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let interval_ms = (interval_secs * 1000.0) as u32;
-        Ok(Self { interval_ms, ping_size, max_lru, resolve_names })
+        Ok(Self { interval_ms, ping_size, max_lru, resolve_names, ip_version: IpVersion::Auto })
     }
 
     /// Builds options from the registry representation (interval in ms).
@@ -117,6 +126,15 @@ impl Options {
     pub fn resolve_names(&self) -> bool {
         self.resolve_names
     }
+    pub fn ip_version(&self) -> IpVersion {
+        self.ip_version
+    }
+
+    /// The same options tracing over `ip_version`.
+    #[must_use]
+    pub fn with_ip_version(self, ip_version: IpVersion) -> Self {
+        Self { ip_version, ..self }
+    }
 
     /// The Options dialog's text for the interval field (`%.1f`).
     pub fn interval_text(&self) -> String {
@@ -143,6 +161,9 @@ impl Options {
         if cmd.numeric {
             o.resolve_names = false;
         }
+        if let Some(v) = cmd.ip_version {
+            o.ip_version = v;
+        }
         o
     }
 }
@@ -156,6 +177,7 @@ mod tests {
         let o = Options::default();
         assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (1000, 64, 128, true));
         assert_eq!(o.interval_text(), "1.0");
+        assert_eq!(o.ip_version(), IpVersion::Auto);
     }
 
     #[test]
@@ -195,6 +217,13 @@ mod tests {
         let cmd = CommandLine::parse("-i 0.5 -s 32 -m 7 -n host");
         let o = stored.with_overrides(&cmd);
         assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (500, 32, 7, false));
+    }
+
+    #[test]
+    fn command_line_ip_version_overrides_stored_one() {
+        let stored = Options::default().with_ip_version(IpVersion::V4);
+        assert_eq!(stored.with_overrides(&CommandLine::parse("-6 host")).ip_version(), IpVersion::V6);
+        assert_eq!(stored.with_overrides(&CommandLine::parse("host")).ip_version(), IpVersion::V4);
     }
 
     #[test]

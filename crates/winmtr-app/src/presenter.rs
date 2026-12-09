@@ -5,7 +5,7 @@
 //! (upstream `WINMTR_DIALOG_TIMER`) to the presenter.
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -75,7 +75,7 @@ impl MainPresenter {
             options,
             history,
             session: None,
-            table: HopTable::new(Ipv4Addr::UNSPECIFIED),
+            table: HopTable::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             rows: Vec::new(),
             ticks: 0,
             status_override: None,
@@ -114,18 +114,29 @@ impl MainPresenter {
             self.deps.view.show_message("No host specified!");
             return;
         }
-        // Upstream announces the lookup only for names, not dotted addresses.
-        if !host.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        // Upstream announces the lookup only for names, not dotted addresses
+        // (nor, here, IPv6 literals).
+        if !host.chars().all(|c| c.is_ascii_digit() || c == '.') && host.parse::<Ipv6Addr>().is_err() {
             self.status_override = Some(format!("Resolving host {host}..."));
             self.render();
         }
+        let version = self.options.ip_version();
         let resolved = self.deps.session.resolver.resolve(host);
         if self.status_override.take().is_some() {
             self.render();
         }
-        let Ok(target) = resolved else {
-            self.deps.view.show_message("Unable to resolve hostname.");
-            return;
+        let target = match resolved.map(|addrs| version.pick(&addrs)) {
+            Ok(Some(target)) => target,
+            // The name exists, but not in the forced family. Windows also hides
+            // AAAA records on machines without IPv6 connectivity.
+            Ok(None) => {
+                self.deps.view.show_message(&format!("No {version} address found for {host}."));
+                return;
+            }
+            Err(_) => {
+                self.deps.view.show_message("Unable to resolve hostname.");
+                return;
+            }
         };
         if self.history.remember(host) {
             self.save_history();
@@ -180,6 +191,7 @@ impl MainPresenter {
             ping_size: self.options.ping_size().to_string(),
             max_lru: self.options.max_lru().to_string(),
             resolve_names: self.options.resolve_names(),
+            ip_version: self.options.ip_version(),
         }
     }
 
@@ -190,7 +202,8 @@ impl MainPresenter {
             atoi(&form.ping_size).into(),
             atoi(&form.max_lru).into(),
             form.resolve_names,
-        );
+        )
+        .map(|o| o.with_ip_version(form.ip_version));
         match parsed {
             Ok(options) => {
                 self.options = options;

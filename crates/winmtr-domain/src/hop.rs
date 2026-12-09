@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Per-hop statistics (upstream `s_nethost` + the `WinMTRNet::Get*/Set*` rules).
 
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 /// Round-trip statistics for one hop, in whole milliseconds as upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -69,7 +69,7 @@ impl HopStats {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hop {
     stats: HopStats,
-    address: Option<Ipv4Addr>,
+    address: Option<IpAddr>,
     label: Option<String>,
 }
 
@@ -80,12 +80,12 @@ impl Hop {
     pub fn stats_mut(&mut self) -> &mut HopStats {
         &mut self.stats
     }
-    pub fn address(&self) -> Option<Ipv4Addr> {
+    pub fn address(&self) -> Option<IpAddr> {
         self.address
     }
 
     /// Records the responding address; only the first address sticks (upstream `SetAddr`).
-    pub fn discover_address(&mut self, addr: Ipv4Addr) {
+    pub fn discover_address(&mut self, addr: IpAddr) {
         if self.address.is_none() && !addr.is_unspecified() {
             self.address = Some(addr);
         }
@@ -168,23 +168,31 @@ mod tests {
     #[test]
     fn first_discovered_address_sticks() {
         let mut h = Hop::default();
-        h.discover_address(Ipv4Addr::new(10, 0, 0, 1));
-        h.discover_address(Ipv4Addr::new(10, 0, 0, 2));
-        assert_eq!(h.address(), Some(Ipv4Addr::new(10, 0, 0, 1)));
+        h.discover_address(IpAddr::from([10, 0, 0, 1]));
+        h.discover_address(IpAddr::from([10, 0, 0, 2]));
+        assert_eq!(h.address(), Some(IpAddr::from([10, 0, 0, 1])));
     }
 
     #[test]
     fn unspecified_address_is_not_a_discovery() {
         let mut h = Hop::default();
-        h.discover_address(Ipv4Addr::UNSPECIFIED);
+        h.discover_address(IpAddr::from([0, 0, 0, 0]));
+        h.discover_address(IpAddr::from([0_u16; 8]));
         assert_eq!(h.address(), None);
+    }
+
+    #[test]
+    fn ipv6_address_is_shown_in_compressed_form() {
+        let mut h = Hop::default();
+        h.discover_address(IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]));
+        assert_eq!(h.display_name(), "2001:db8::1");
     }
 
     #[test]
     fn display_name_prefers_label_then_address_then_empty() {
         let mut h = Hop::default();
         assert_eq!(h.display_name(), "");
-        h.discover_address(Ipv4Addr::new(192, 168, 1, 1));
+        h.discover_address(IpAddr::from([192, 168, 1, 1]));
         assert_eq!(h.display_name(), "192.168.1.1");
         h.set_label("router.lan");
         assert_eq!(h.display_name(), "router.lan");

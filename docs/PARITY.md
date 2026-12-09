@@ -17,7 +17,7 @@ screen in the running app.
 | Workers beyond the last visible hop stop | `session` | Unit |
 | Reverse DNS per new hop address; off with "Resolve names" / `-n` | `session::Aggregator`, `resolver` | Unit, Live |
 | Loss %, avg as integers; best/worst/last; `best` quirk | `hop::HopStats` | Unit |
-| IPv4 only | resolver, prober | Unit |
+| IPv4 (IPv6 added after 1.0.0, see below) | resolver, prober | Unit + Live |
 
 ## Main window (`IDD_WINMTR_DIALOG`)
 
@@ -65,3 +65,9 @@ See also `docs/PORTING_PLAN.md` §3.
 - Upstream wrote default values and `Version`/`License`/`HomePage` into the registry on
   every start; the port writes settings only when they change.
 - Appnor ads, links and status-bar link pane removed; decorative group boxes omitted.
+
+## Beyond parity
+
+Features added after 1.0.0; the plan is in [ROADMAP.md](ROADMAP.md).
+- IPv6 tracing, "IP version" option (`IPVersion` registry value), `-4`/`-6`.
+  Automatic keeps upstream's IPv4 behavior for any host that has an IPv4 address.

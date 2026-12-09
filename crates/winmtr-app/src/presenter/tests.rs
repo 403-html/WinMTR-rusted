@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+use std::net::{IpAddr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,7 +8,10 @@ use super::*;
 use crate::fakes::{
     FakeNetwork, FakeResolver, MemoryClipboard, MemoryFiles, MemorySettings, NoSleep, RecordingView,
 };
+use winmtr_domain::ip_version::IpVersion;
 use winmtr_domain::session_state::State;
+
+const V6_HOST: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1));
 
 struct Harness {
     view: Rc<RecordingView>,
@@ -23,7 +27,10 @@ fn harness_with(cmd: &str, settings: MemorySettings) -> Harness {
     let clipboard = Rc::new(MemoryClipboard::default());
     let files = Rc::new(MemoryFiles::default());
     let net = FakeNetwork::route(&[([10, 0, 0, 1], 1), ([10, 0, 0, 2], 5), ([8, 8, 8, 8], 9)]);
-    let resolver = FakeResolver::default().host("dns.google", [8, 8, 8, 8]);
+    let resolver = FakeResolver::default()
+        .host("dns.google", [8, 8, 8, 8])
+        .host_addrs("dual.example", &[V6_HOST, IpAddr::from([8, 8, 8, 8])])
+        .host_addrs("v6only.example", &[V6_HOST]);
     let deps = PresenterDeps {
         view: view.clone(),
         settings: settings.clone(),
@@ -264,7 +271,8 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
             interval: "1.0".into(),
             ping_size: "64".into(),
             max_lru: "128".into(),
-            resolve_names: true
+            resolve_names: true,
+            ip_version: IpVersion::Auto,
         }
     );
     h.presenter.apply_options(&OptionsForm {
@@ -272,6 +280,7 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
         ping_size: "128".into(),
         max_lru: "10".into(),
         resolve_names: false,
+        ip_version: IpVersion::Auto,
     });
     let o = h.presenter.options();
     assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (2500, 128, 10, false));
@@ -286,6 +295,7 @@ fn invalid_options_are_reported_and_not_saved() {
         ping_size: "99999".into(),
         max_lru: "10".into(),
         resolve_names: true,
+        ip_version: IpVersion::Auto,
     });
     assert_eq!(h.view.messages.borrow().len(), 1);
     assert_eq!(h.presenter.options(), Options::default());
@@ -304,6 +314,7 @@ fn shrinking_max_lru_trims_saved_history() {
         ping_size: "64".into(),
         max_lru: "2".into(),
         resolve_names: true,
+        ip_version: IpVersion::Auto,
     });
     let saved = h.settings.history.borrow().clone().unwrap();
     assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["1.1.1.1", "2.2.2.2"]);
@@ -323,4 +334,58 @@ fn exit_while_tracing_closes_after_the_trace_ends() {
     h.presenter.exit();
     assert!(!*h.view.closed.borrow());
     h.tick_until("closed", |h| *h.view.closed.borrow());
+}
+
+fn ip_version_harness(version: IpVersion) -> Harness {
+    let mut h = harness();
+    let mut form = h.presenter.options_form();
+    form.ip_version = version;
+    h.presenter.apply_options(&form);
+    h
+}
+
+#[test]
+fn automatic_ip_version_traces_a_dual_stack_host_over_ipv4() {
+    let mut h = ip_version_harness(IpVersion::Auto);
+    h.presenter.start_stop("dual.example", false);
+    assert_eq!(h.presenter.current_table().target(), IpAddr::from([8, 8, 8, 8]));
+}
+
+#[test]
+fn ipv6_option_traces_the_ipv6_address() {
+    let mut h = ip_version_harness(IpVersion::V6);
+    h.presenter.start_stop("dual.example", false);
+    assert_eq!(h.presenter.current_table().target(), V6_HOST);
+}
+
+#[test]
+fn automatic_ip_version_falls_back_to_ipv6() {
+    let mut h = ip_version_harness(IpVersion::Auto);
+    h.presenter.start_stop("v6only.example", false);
+    assert_eq!(h.presenter.current_table().target(), V6_HOST);
+}
+
+#[test]
+fn ipv4_option_rejects_an_ipv6_only_host() {
+    let mut h = ip_version_harness(IpVersion::V4);
+    h.presenter.start_stop("v6only.example", false);
+    assert_eq!(
+        h.view.messages.borrow().last().map(String::as_str),
+        Some("No IPv4 address found for v6only.example.")
+    );
+    assert_eq!(h.presenter.state(), State::Idle);
+}
+
+#[test]
+fn ip_version_is_saved_with_the_options() {
+    let h = ip_version_harness(IpVersion::V6);
+    assert_eq!(h.presenter.options().ip_version(), IpVersion::V6);
+    assert_eq!(h.settings.options.borrow().map(|o| o.ip_version()), Some(IpVersion::V6));
+}
+
+#[test]
+fn ipv6_literal_does_not_show_resolving_status() {
+    let mut h = harness();
+    h.presenter.start_stop("2001:db8::1", false);
+    assert!(h.view.models.borrow().iter().all(|m| !m.status.starts_with("Resolving")));
 }
