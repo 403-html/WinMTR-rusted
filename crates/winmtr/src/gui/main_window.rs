@@ -334,11 +334,18 @@ impl MainView for View {
     fn render(&self, m: &MainViewModel) {
         let _ = self.start.hwnd().SetWindowText(m.start_label);
         self.start.hwnd().EnableWindow(m.start_enabled);
-        self.host.hwnd().EnableWindow(m.host_enabled);
+        // EnableWindow returns whether the control was disabled before.
+        let was_disabled = self.host.hwnd().EnableWindow(m.host_enabled);
+        if m.host_enabled && was_disabled {
+            // Upstream puts the focus back on the host box when a trace ends.
+            self.host.hwnd().SetFocus();
+        }
         self.options.hwnd().EnableWindow(m.options_enabled);
         self.exit.hwnd().EnableWindow(true);
         if let Some(part) = self.status.parts().iter().next() {
             let _ = part.set_text(&m.status);
+            // Paint now: the status may announce a blocking step ("Resolving host ...").
+            let _ = self.status.hwnd().UpdateWindow();
         }
         self.set_rows(&m.rows);
     }

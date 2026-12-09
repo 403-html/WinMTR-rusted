@@ -59,6 +59,8 @@ pub struct MainPresenter {
     table: HopTable,
     rows: Vec<[String; 9]>,
     ticks: u32,
+    /// Temporary status text (upstream "Resolving host %s...").
+    status_override: Option<String>,
 }
 
 impl MainPresenter {
@@ -76,6 +78,7 @@ impl MainPresenter {
             table: HopTable::new(Ipv4Addr::UNSPECIFIED),
             rows: Vec::new(),
             ticks: 0,
+            status_override: None,
         };
         presenter.show_history();
         presenter.render();
@@ -111,7 +114,16 @@ impl MainPresenter {
             self.deps.view.show_message("No host specified!");
             return;
         }
-        let Ok(target) = self.deps.session.resolver.resolve(host) else {
+        // Upstream announces the lookup only for names, not dotted addresses.
+        if !host.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            self.status_override = Some(format!("Resolving host {host}..."));
+            self.render();
+        }
+        let resolved = self.deps.session.resolver.resolve(host);
+        if self.status_override.take().is_some() {
+            self.render();
+        }
+        let Ok(target) = resolved else {
             self.deps.view.show_message("Unable to resolve hostname.");
             return;
         };
@@ -260,7 +272,7 @@ impl MainPresenter {
             start_enabled: c.start_enabled,
             host_enabled: c.host_enabled,
             options_enabled: c.options_enabled,
-            status: c.status.text(PRODUCT_LINE).to_owned(),
+            status: self.status_override.clone().unwrap_or_else(|| c.status.text(PRODUCT_LINE).to_owned()),
             rows: self.rows.clone(),
         });
     }

@@ -90,6 +90,23 @@ fn empty_host_is_rejected() {
 }
 
 #[test]
+fn status_shows_resolving_while_the_host_name_is_looked_up() {
+    let mut h = harness();
+    h.presenter.start_stop("dns.google", false);
+    let statuses: Vec<String> = h.view.models.borrow().iter().map(|m| m.status.clone()).collect();
+    assert!(statuses.contains(&"Resolving host dns.google...".to_owned()), "{statuses:?}");
+    assert_eq!(h.view.last_model().status, "Double click on host name for more information.");
+    h.stop();
+}
+
+#[test]
+fn failed_resolution_restores_the_product_status() {
+    let mut h = harness();
+    h.presenter.start_stop("nowhere.invalid", false);
+    assert_eq!(h.view.last_model().status, PRODUCT_LINE);
+}
+
+#[test]
 fn unresolvable_host_is_rejected() {
     let mut h = harness();
     h.presenter.start_stop("nowhere.invalid", false);

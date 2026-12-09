@@ -1,0 +1,67 @@
+# Parity checklist: WinMTR v0.92 → WinMTR-rusted
+
+Every user-visible behavior in the upstream source (`WinMTRDialog.cpp`, `WinMTRNet.cpp`,
+`WinMTRMain.cpp`, `WinMTROptions.cpp`, `WinMTRProperties.cpp`, `WinMTR.rc`), where it
+lives in the port, and how it was verified. Unit = automated test; Live = checked on
+screen in the running app.
+
+## Probing (`WinMTRNet`)
+
+| Upstream behavior | Port | Verified |
+|---|---|---|
+| ICMP echo via `IcmpSendEcho`, no admin rights | `winmtr-windows::icmp` | Unit (loopback), Live |
+| One worker per TTL 1..30, DF flag, payload of spaces, 5 s timeout | `winmtr-app::session`, `icmp` | Unit |
+| Sleep `interval - rtt` after an answer, none after a timeout | `session::Worker` | Unit |
+| `IP_SUCCESS` / `IP_TTL_EXPIRED_TRANSIT` count as replies; 18 error texts | `icmp_status`, `outcome` | Unit |
+| Visible hops: stop at target, else trim trailing repeats | `table::visible_hops` | Unit (incl. quirk at TTL 30) |
+| Workers beyond the last visible hop stop | `session` | Unit |
+| Reverse DNS per new hop address; off with "Resolve names" / `-n` | `session::Aggregator`, `resolver` | Unit, Live |
+| Loss %, avg as integers; best/worst/last; `best` quirk | `hop::HopStats` | Unit |
+| IPv4 only | resolver, prober | Unit |
+
+## Main window (`IDD_WINMTR_DIALOG`)
+
+| Upstream behavior | Port | Verified |
+|---|---|---|
+| Host combo with history + "Clear History"; Start/Stop, Options, Exit | `gui::main_window` | Live |
+| Copy Text / Copy HTML to clipboard, Export TEXT / Export HTML | presenter, `report` | Unit (byte-exact), Live |
+| 9 columns with upstream widths; rows refresh every second | `view::COLUMNS`, presenter `tick` | Unit, Live |
+| Unanswered hop shows "No response from host" | `report` | Unit, Live |
+| Status texts: product line, double-click hint, "Waiting for last packets…", "Resolving host …" | `session_state`, presenter | Unit, Live |
+| Idle/Tracing/Stopping/Exit state machine and control enabling | `session_state` | Unit, Live |
+| Exit while tracing waits for last packets, then closes | `session_state`, presenter | Unit, Live |
+| "No host specified!", "Unable to resolve hostname." | presenter | Unit |
+| Enter starts, Esc exits; resizable, minimum 600×250 | GUI | Live |
+| Focus returns to the host box when a trace ends | GUI | Live |
+| Double-click a row while tracing → Host properties | presenter, `properties` | Unit, Live |
+| Table keeps updating behind dialogs | GUI shell | Live |
+
+## Dialogs
+
+| Upstream behavior | Port | Verified |
+|---|---|---|
+| Options: interval (`%.1f`), ping size, max LRU, resolve names; License and Credits | `options_dialog`, presenter | Unit, Live |
+| Host properties: name, IP, comment, sent/recv/loss, last/best/avg/worst `%.1f` | `properties`, `properties_dialog` | Unit, Live |
+| License & Credits | `about` | Live |
+| `--help` dialog | `about` | Live |
+
+## Settings and command line
+
+| Upstream behavior | Port | Verified |
+|---|---|---|
+| `HKCU\Software\WinMTR\Config` (PingSize, MaxLRU, UseDNS, Interval ms) | `registry` | Unit (temp key) |
+| `HKCU\Software\WinMTR\LRU` ring (NrLRU, Host1..N); reads upstream's data | `history`, `registry` | Unit |
+| Case-insensitive prefix match decides "already in history" | `history` | Unit |
+| `-i/--interval`, `-s/--size`, `-m/--maxLRU`, `-n/--numeric`, `-h/--help`, host autostarts | `cmdline`, presenter | Unit, Live |
+| Command line overrides stored options for the run | `options` | Unit |
+
+## Known, deliberate differences
+
+See also `docs/PORTING_PLAN.md` §3.
+- Invalid option values are rejected (upstream accepted them; >8192-byte pings overflowed).
+- Clear History / shrinking Max LRU remove exactly the right entries (upstream left some).
+- Text export files have clean CRLF (upstream's text-mode write produced `\r\r\n`).
+- Clipboard uses `CF_UNICODETEXT`.
+- Upstream wrote default values and `Version`/`License`/`HomePage` into the registry on
+  every start; the port writes settings only when they change.
+- Appnor ads, links and status-bar link pane removed; decorative group boxes omitted.
