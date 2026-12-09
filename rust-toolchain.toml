@@ -1,0 +1,5 @@
+[toolchain]
+# Pinned so local builds and CI run the same clippy lints.
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

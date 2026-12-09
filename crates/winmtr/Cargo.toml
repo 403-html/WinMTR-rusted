@@ -1,0 +1,26 @@
+[package]
+name = "winmtr"
+description = "WinMTR-rusted: traceroute and ping in one Windows tool (Rust port of WinMTR)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "WinMTR"
+path = "src/main.rs"
+
+[dependencies]
+winmtr-domain = { path = "../winmtr-domain" }
+winmtr-app = { path = "../winmtr-app" }
+winmtr-windows = { path = "../winmtr-windows" }
+
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", features = ["gui", "shell"] }
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

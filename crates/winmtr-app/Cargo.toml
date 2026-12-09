@@ -1,0 +1,18 @@
+[package]
+name = "winmtr-app"
+description = "WinMTR application layer: use cases, trace session, presenter and port traits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# Exposes in-memory fakes of every port for adapter contract tests and the GUI crate's tests.
+fakes = []
+
+[dependencies]
+winmtr-domain = { path = "../winmtr-domain" }
+
+[lints]
+workspace = true

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Per-hop statistics (upstream `s_nethost` + the `WinMTRNet::Get*/Set*` rules).
+
+use std::net::Ipv4Addr;
+
+/// Round-trip statistics for one hop, in whole milliseconds as upstream.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HopStats {
+    sent: u32,
+    received: u32,
+    total_ms: u64,
+    last_ms: u32,
+    best_ms: u32,
+    worst_ms: u32,
+}
+
+impl HopStats {
+    /// A probe was transmitted (upstream `AddXmit`).
+    pub fn record_sent(&mut self) {
+        self.sent += 1;
+    }
+
+    /// A probe was answered with `rtt_ms` (upstream `SetLast`, `SetBest`, `AddReturned`).
+    pub fn record_reply(&mut self, rtt_ms: u32) {
+        self.last_ms = rtt_ms;
+        self.total_ms += u64::from(rtt_ms);
+        if self.best_ms > rtt_ms || self.sent == 1 {
+            self.best_ms = rtt_ms;
+        }
+        self.worst_ms = self.worst_ms.max(rtt_ms);
+        self.received += 1;
+    }
+
+    pub fn sent(&self) -> u32 {
+        self.sent
+    }
+    pub fn received(&self) -> u32 {
+        self.received
+    }
+    pub fn last_ms(&self) -> u32 {
+        self.last_ms
+    }
+    pub fn best_ms(&self) -> u32 {
+        self.best_ms
+    }
+    pub fn worst_ms(&self) -> u32 {
+        self.worst_ms
+    }
+
+    /// Integer average (upstream `GetAvg`): `total / received`, 0 when nothing came back.
+    pub fn avg_ms(&self) -> u32 {
+        if self.received == 0 {
+            return 0;
+        }
+        u32::try_from(self.total_ms / u64::from(self.received)).unwrap_or(u32::MAX)
+    }
+
+    /// Integer loss (upstream `GetPercent`): `100 - 100 * received / sent`, 0 when nothing sent.
+    pub fn loss_percent(&self) -> u32 {
+        if self.sent == 0 {
+            return 0;
+        }
+        let answered = u64::from(self.received) * 100 / u64::from(self.sent);
+        100 - u32::try_from(answered.min(100)).unwrap_or(100)
+    }
+}
+
+/// Everything known about one hop: statistics, address and label.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hop {
+    stats: HopStats,
+    address: Option<Ipv4Addr>,
+    label: Option<String>,
+}
+
+impl Hop {
+    pub fn stats(&self) -> &HopStats {
+        &self.stats
+    }
+    pub fn stats_mut(&mut self) -> &mut HopStats {
+        &mut self.stats
+    }
+    pub fn address(&self) -> Option<Ipv4Addr> {
+        self.address
+    }
+
+    /// Records the responding address; only the first address sticks (upstream `SetAddr`).
+    pub fn discover_address(&mut self, addr: Ipv4Addr) {
+        if self.address.is_none() && !addr.is_unspecified() {
+            self.address = Some(addr);
+        }
+    }
+
+    /// Sets the label: a resolved host name or an ICMP error text (upstream `SetName`).
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        self.label = Some(label.into());
+    }
+
+    /// Upstream `GetName`: label if set, else dotted address, else empty.
+    pub fn display_name(&self) -> String {
+        match (&self.label, self.address) {
+            (Some(label), _) if !label.is_empty() => label.clone(),
+            (_, Some(addr)) => addr.to_string(),
+            _ => String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stats_after(replies: &[Option<u32>]) -> HopStats {
+        let mut s = HopStats::default();
+        for r in replies {
+            s.record_sent();
+            if let Some(rtt) = r {
+                s.record_reply(*rtt);
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn fresh_hop_reports_zeroes() {
+        let s = HopStats::default();
+        assert_eq!((s.sent(), s.received(), s.avg_ms(), s.loss_percent()), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn reply_updates_last_best_worst_and_average() {
+        let s = stats_after(&[Some(10), Some(30), Some(20)]);
+        assert_eq!(s.sent(), 3);
+        assert_eq!(s.received(), 3);
+        assert_eq!(s.last_ms(), 20);
+        assert_eq!(s.best_ms(), 10);
+        assert_eq!(s.worst_ms(), 30);
+        assert_eq!(s.avg_ms(), 20);
+    }
+
+    #[test]
+    fn average_uses_integer_division() {
+        let s = stats_after(&[Some(1), Some(2)]);
+        assert_eq!(s.avg_ms(), 1);
+    }
+
+    #[test]
+    fn loss_is_integer_percentage_of_unanswered_probes() {
+        let s = stats_after(&[Some(5), None, None]);
+        // 100 - (100 * 1 / 3) = 100 - 33 = 67
+        assert_eq!(s.loss_percent(), 67);
+    }
+
+    #[test]
+    fn total_loss_is_100_percent() {
+        assert_eq!(stats_after(&[None, None]).loss_percent(), 100);
+    }
+
+    #[test]
+    fn upstream_quirk_best_is_only_seeded_by_the_very_first_probe() {
+        // SetBest lowers best only if best > rtt, or when xmit == 1.
+        // If the first probe is lost, best stays 0 forever.
+        let s = stats_after(&[None, Some(40), Some(50)]);
+        assert_eq!(s.best_ms(), 0);
+        assert_eq!(s.worst_ms(), 50);
+    }
+
+    #[test]
+    fn first_discovered_address_sticks() {
+        let mut h = Hop::default();
+        h.discover_address(Ipv4Addr::new(10, 0, 0, 1));
+        h.discover_address(Ipv4Addr::new(10, 0, 0, 2));
+        assert_eq!(h.address(), Some(Ipv4Addr::new(10, 0, 0, 1)));
+    }
+
+    #[test]
+    fn unspecified_address_is_not_a_discovery() {
+        let mut h = Hop::default();
+        h.discover_address(Ipv4Addr::UNSPECIFIED);
+        assert_eq!(h.address(), None);
+    }
+
+    #[test]
+    fn display_name_prefers_label_then_address_then_empty() {
+        let mut h = Hop::default();
+        assert_eq!(h.display_name(), "");
+        h.discover_address(Ipv4Addr::new(192, 168, 1, 1));
+        assert_eq!(h.display_name(), "192.168.1.1");
+        h.set_label("router.lan");
+        assert_eq!(h.display_name(), "router.lan");
+    }
+}

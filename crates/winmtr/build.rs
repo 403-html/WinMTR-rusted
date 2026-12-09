@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Embeds the icon (from upstream WinMTR), version information and the
+//! application manifest (common controls v6, DPI awareness, asInvoker).
+
+fn main() {
+    println!("cargo:rerun-if-changed=WinMTR.ico");
+    println!("cargo:rerun-if-changed=app.manifest");
+    #[cfg(windows)]
+    {
+        let version = env!("CARGO_PKG_VERSION");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("WinMTR.ico")
+            .set_manifest_file("app.manifest")
+            .set("ProductName", "WinMTR-rusted")
+            .set("FileDescription", "WinMTR-rusted - traceroute and ping (Rust port of WinMTR)")
+            .set("OriginalFilename", "WinMTR.exe")
+            .set("InternalName", "WinMTR")
+            .set("LegalCopyright", "GPL-2.0-only. Based on WinMTR (c) 2010-2011 Appnor MSP and contributors")
+            .set("FileVersion", version)
+            .set("ProductVersion", version);
+        if let Err(e) = res.compile() {
+            panic!("embedding Windows resources failed: {e}");
+        }
+    }
+}

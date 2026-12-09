@@ -1,0 +1,11 @@
+[package]
+name = "winmtr-domain"
+description = "Pure domain model of WinMTR: hop statistics, max-hop rule, reports, command-line grammar."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

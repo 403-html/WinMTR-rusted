@@ -1,0 +1,97 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching the workspace version in Cargo.toml) to publish
+# a GitHub release with 64-bit, 32-bit and ARM64 builds, like upstream's zip.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            folder: WinMTR-64
+          - target: i686-pc-windows-msvc
+            folder: WinMTR-32
+          - target: aarch64-pc-windows-msvc
+            folder: WinMTR-ARM64
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag must match Cargo.toml version
+        shell: bash
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --workspace --release
+      - run: cargo build --release -p winmtr --target ${{ matrix.target }}
+      - name: Stage files
+        shell: bash
+        run: |
+          mkdir -p "dist/${{ matrix.folder }}"
+          cp "target/${{ matrix.target }}/release/WinMTR.exe" README.md LICENSE NOTICE "dist/${{ matrix.folder }}/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.folder }}
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package
+        run: |
+          name="WinMTR-rusted-${GITHUB_REF_NAME}"
+          (cd dist && zip -r9 "../${name}.zip" WinMTR-64 WinMTR-32 WinMTR-ARM64)
+          for f in WinMTR-64 WinMTR-32 WinMTR-ARM64; do
+            cp "dist/$f/WinMTR.exe" "${name}-${f#WinMTR-}.exe"
+          done
+          sha256sum "${name}"* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          cat >> notes.md <<'NOTES'
+
+          ### Download
+          Get `WinMTR-rusted-<version>.zip`: it holds `WinMTR-64`, `WinMTR-32` and `WinMTR-ARM64`
+          folders, each with a single `WinMTR.exe` that needs no installation. If you don't know
+          which one you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
+
+          Based on [WinMTR v0.92](https://github.com/WinMTR/WinMTR-Official). GPL-2.0-only.
+          NOTES
+          sed -i 's/^          //' notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" $prerelease \
+            --title "WinMTR-rusted ${GITHUB_REF_NAME}" \
+            --notes-file notes.md \
+            WinMTR-rusted-*.zip WinMTR-rusted-*.exe SHA256SUMS.txt

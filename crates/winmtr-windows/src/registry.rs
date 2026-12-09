@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Settings in the registry, using upstream's layout so history and options
+//! carry over from WinMTR:
+//!
+//! ```text
+//! HKCU\Software\<root>\Config   PingSize, MaxLRU, UseDNS (DWORD), Interval (DWORD, ms)
+//! HKCU\Software\<root>\LRU      NrLRU (DWORD), Host1..HostN (REG_SZ)
+//! ```
+
+use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+
+use winmtr_app::ports::SettingsStore;
+use winmtr_domain::history::HostHistory;
+use winmtr_domain::options::Options;
+
+/// Upstream's key name.
+pub const UPSTREAM_ROOT: &str = r"Software\WinMTR";
+
+#[derive(Debug, Clone)]
+pub struct RegistryStore {
+    root: String,
+}
+
+impl RegistryStore {
+    /// `root` is relative to `HKEY_CURRENT_USER`, e.g. [`UPSTREAM_ROOT`].
+    pub fn new(root: impl Into<String>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn open(&self, sub: &str) -> Option<RegKey> {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags(format!(r"{}\{sub}", self.root), KEY_READ)
+            .ok()
+    }
+
+    fn create(&self, sub: &str) -> Result<RegKey, String> {
+        RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey_with_flags(format!(r"{}\{sub}", self.root), KEY_READ | KEY_WRITE)
+            .map(|(key, _)| key)
+            .map_err(|e| format!("Unable to write settings: {e}"))
+    }
+}
+
+impl SettingsStore for RegistryStore {
+    fn load_options(&self) -> Options {
+        let d = Options::default();
+        let Some(key) = self.open("Config") else { return d };
+        let dword = |name: &str| key.get_value::<u32, _>(name).ok();
+        let interval_ms = dword("Interval").unwrap_or(d.interval_ms());
+        let ping_size = dword("PingSize").map_or(i64::from(d.ping_size()), i64::from);
+        let max_lru = dword("MaxLRU").map_or(i64::from(d.max_lru()), i64::from);
+        let use_dns = dword("UseDNS").map_or(d.resolve_names(), |v| v != 0);
+        // Each field falls back to its default on its own when out of range.
+        let pick = |o: Result<Options, _>| o.ok();
+        Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
+            let interval = pick(Options::from_stored(interval_ms, 64, 128, true)).unwrap_or(d).interval_ms();
+            let size = pick(Options::from_stored(1000, ping_size, 128, true)).unwrap_or(d).ping_size();
+            let lru = pick(Options::from_stored(1000, 64, max_lru, true)).unwrap_or(d).max_lru();
+            Options::from_stored(interval, size.into(), lru.into(), use_dns).unwrap_or(d)
+        })
+    }
+
+    fn save_options(&self, options: &Options) -> Result<(), String> {
+        let key = self.create("Config")?;
+        let set = |name: &str, v: u32| key.set_value(name, &v).map_err(|e| e.to_string());
+        set("PingSize", options.ping_size().into())?;
+        set("MaxLRU", options.max_lru())?;
+        set("UseDNS", u32::from(options.resolve_names()))?;
+        set("Interval", options.interval_ms())
+    }
+
+    fn load_history(&self, max: u32) -> HostHistory {
+        let Some(key) = self.open("LRU") else { return HostHistory::new(max) };
+        let last = key.get_value::<u32, _>("NrLRU").unwrap_or(0);
+        let slots =
+            (1..=max).filter_map(|i| key.get_value::<String, _>(format!("Host{i}")).ok().map(|h| (i, h)));
+        HostHistory::restore(max, last, slots)
+    }
+
+    fn save_history(&self, history: &HostHistory) -> Result<(), String> {
+        let key = self.create("LRU")?;
+        let stale: Vec<String> = key
+            .enum_values()
+            .filter_map(Result::ok)
+            .map(|(name, _)| name)
+            .filter(|name| {
+                name.strip_prefix("Host")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .is_some_and(|n| !history.slots().any(|(slot, _)| slot == n))
+            })
+            .collect();
+        for name in stale {
+            key.delete_value(&name).map_err(|e| e.to_string())?;
+        }
+        for (slot, host) in history.slots() {
+            key.set_value(format!("Host{slot}"), &host).map_err(|e| e.to_string())?;
+        }
+        key.set_value("NrLRU", &history.last_slot()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throw-away key under HKCU, removed on drop.
+    struct TempRoot(String);
+
+    impl TempRoot {
+        fn new(name: &str) -> Self {
+            Self(format!(r"Software\WinMTR-rusted-test-{}-{name}", std::process::id()))
+        }
+        fn store(&self) -> RegistryStore {
+            RegistryStore::new(self.0.clone())
+        }
+        fn key(&self, sub: &str) -> RegKey {
+            RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"{}\{sub}", self.0)).unwrap().0
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_keys_give_defaults() {
+        let root = TempRoot::new("missing");
+        assert_eq!(root.store().load_options(), Options::default());
+        assert_eq!(root.store().load_history(5).hosts().count(), 0);
+    }
+
+    #[test]
+    fn options_round_trip_in_upstream_value_names() {
+        let root = TempRoot::new("options");
+        let o = Options::new(2.5, 100, 7, false).unwrap();
+        root.store().save_options(&o).unwrap();
+        assert_eq!(root.store().load_options(), o);
+        let key = root.key("Config");
+        assert_eq!(key.get_value::<u32, _>("Interval").unwrap(), 2500);
+        assert_eq!(key.get_value::<u32, _>("PingSize").unwrap(), 100);
+        assert_eq!(key.get_value::<u32, _>("MaxLRU").unwrap(), 7);
+        assert_eq!(key.get_value::<u32, _>("UseDNS").unwrap(), 0);
+    }
+
+    #[test]
+    fn out_of_range_stored_value_falls_back_per_field() {
+        let root = TempRoot::new("range");
+        let key = root.key("Config");
+        key.set_value("PingSize", &99_999_u32).unwrap();
+        key.set_value("Interval", &3000_u32).unwrap();
+        let o = root.store().load_options();
+        assert_eq!((o.ping_size(), o.interval_ms()), (64, 3000));
+    }
+
+    #[test]
+    fn history_round_trip_and_stale_slots_are_removed() {
+        let root = TempRoot::new("history");
+        let mut h = HostHistory::new(3);
+        for host in ["a", "b", "c"] {
+            h.remember(host);
+        }
+        root.store().save_history(&h).unwrap();
+        assert_eq!(root.store().load_history(3), h);
+        h.clear();
+        h.remember("z");
+        root.store().save_history(&h).unwrap();
+        let key = root.key("LRU");
+        assert!(key.get_value::<String, _>("Host2").is_err());
+        assert_eq!(key.get_value::<u32, _>("NrLRU").unwrap(), 1);
+        assert_eq!(root.store().load_history(3).hosts().collect::<Vec<_>>(), vec!["z"]);
+    }
+
+    #[test]
+    fn reads_history_written_by_upstream() {
+        let root = TempRoot::new("upstream");
+        let key = root.key("LRU");
+        key.set_value("NrLRU", &2_u32).unwrap();
+        key.set_value("Host1", &"github.com").unwrap();
+        key.set_value("Host2", &"8.8.8.8").unwrap();
+        let h = root.store().load_history(128);
+        assert_eq!(h.hosts().collect::<Vec<_>>(), vec!["github.com", "8.8.8.8"]);
+        assert_eq!(h.last_slot(), 2);
+    }
+}
