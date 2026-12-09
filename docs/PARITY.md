@@ -17,7 +17,7 @@ screen in the running app.
 | Workers beyond the last visible hop stop | `session` | Unit |
 | Reverse DNS per new hop address; off with "Resolve names" / `-n` | `session::Aggregator`, `resolver` | Unit, Live |
 | Loss %, avg as integers; best/worst/last; `best` quirk | `hop::HopStats` | Unit |
-| IPv4 (IPv6 added after 1.0.0, see below) | resolver, prober | Unit + Live |
+| IPv4 (IPv6 added in 1.1.0, see below) | resolver, prober | Unit + Live |
 
 ## Main window (`IDD_WINMTR_DIALOG`)
 
