@@ -46,6 +46,24 @@ WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--h
 WinMTR-rusted has its own version numbers (1.0.0 is the first, at full parity), separate from the
 original's v0.92. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+Signed releases are built only by this repository's
+[Release workflow](.github/workflows/release.yml) on GitHub-hosted runners, from the
+tagged source, and every signing request is approved manually.
+
+Team roles:
+- Committers and reviewers: [403-html](https://github.com/403-html)
+- Approvers: [403-html](https://github.com/403-html) (repository owner)
+
+Privacy: this program will not transfer any information to other networked systems
+unless specifically requested by the user or the person installing or operating it.
+It sends ICMP echo requests and DNS lookups only for the host you ask it to trace,
+and keeps its settings and host history locally in the Windows registry.
+
 ## License
 
 GPL v2, like WinMTR itself. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for
