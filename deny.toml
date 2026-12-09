@@ -1,0 +1,13 @@
+# Dependency policy, see docs/adr/0002-license-gpl-2.0-only.md.
+[licenses]
+# Only licenses compatible with GPL-2.0-only. Dual-licensed crates are fine
+# when one alternative is listed here (e.g. "MIT OR Apache-2.0" is used under MIT).
+allow = ["GPL-2.0-only", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
