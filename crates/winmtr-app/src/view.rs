@@ -4,8 +4,6 @@
 //! The view holds no logic (Humble Object): it draws what the presenter
 //! hands it and reports user gestures back as plain calls.
 
-use std::path::PathBuf;
-
 use winmtr_domain::properties::HostProperties;
 
 /// Column headers and default widths (upstream `MTR_COLS`, `MTR_COL_LENGTH`).
@@ -50,6 +48,13 @@ pub enum ExportKind {
 }
 
 /// What the presenter needs from the main window.
+///
+/// Dialogs that return a value (Options, save path) are not part of this port:
+/// the shell shows them between presenter calls (`options_form` /
+/// `apply_options`, `export_to`), so the presenter is never busy while a modal
+/// dialog runs and the hop table keeps refreshing, as upstream.
+/// `show_message` and `show_properties` may be shown later by the shell for
+/// the same reason.
 pub trait MainView {
     fn render(&self, model: &MainViewModel);
     /// Replaces the host combo list; the last entry is always "Clear History".
@@ -57,9 +62,5 @@ pub trait MainView {
     fn set_host_text(&self, host: &str);
     fn show_message(&self, message: &str);
     fn show_properties(&self, properties: &HostProperties);
-    /// Shows the Options dialog; `None` when cancelled.
-    fn edit_options(&self, current: &OptionsForm) -> Option<OptionsForm>;
-    /// Shows a save dialog; `None` when cancelled.
-    fn ask_export_path(&self, kind: ExportKind) -> Option<PathBuf>;
     fn close(&self);
 }

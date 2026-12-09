@@ -9,7 +9,7 @@ use std::rc::Rc;
 use winsafe::{self as w, co, gui, prelude::*};
 
 use winmtr_app::presenter::{MainPresenter, PresenterDeps};
-use winmtr_app::view::{COLUMNS, ExportKind, MainView, MainViewModel, OptionsForm};
+use winmtr_app::view::{COLUMNS, ExportKind, MainView, MainViewModel};
 use winmtr_domain::cmdline::CommandLine;
 use winmtr_domain::properties::HostProperties;
 
@@ -24,9 +24,16 @@ const MIN_SIZE: (i32, i32) = (600, 250);
 const IDOK: u16 = 1;
 const IDCANCEL: u16 = 2;
 
+/// A modal popup requested by the presenter, shown once the presenter call returns.
+enum Popup {
+    Message(String),
+    Properties(Box<HostProperties>),
+}
+
 /// The window's controls. Implements the passive view; holds no logic.
 #[derive(Clone)]
 pub struct View {
+    popups: Rc<RefCell<Vec<Popup>>>,
     wnd: gui::WindowMain,
     host: gui::ComboBox,
     start: gui::Button,
@@ -41,6 +48,7 @@ pub struct View {
 }
 
 /// The view plus the presenter that drives it.
+#[derive(Clone)]
 pub struct MainWindow {
     view: View,
     presenter: Rc<RefCell<Option<MainPresenter>>>,
@@ -118,6 +126,7 @@ impl MainWindow {
         );
         let status = gui::StatusBar::new(&wnd, &[gui::SbPart::Proportional(1)]);
         let view = View {
+            popups: Rc::new(RefCell::new(Vec::new())),
             wnd,
             host,
             start,
@@ -143,21 +152,33 @@ impl MainWindow {
         self.view.wnd.run_main(None)
     }
 
+    /// Runs `f` on the presenter, then shows any popups it queued. While a
+    /// modal dialog runs the presenter is free, so the timer keeps refreshing
+    /// the table; a re-entrant call (e.g. a tick inside a popup) is skipped.
+    fn call(&self, f: impl FnOnce(&mut MainPresenter)) {
+        {
+            let Ok(mut guard) = self.presenter.try_borrow_mut() else { return };
+            let Some(presenter) = guard.as_mut() else { return };
+            f(presenter);
+        }
+        self.view.flush_popups();
+    }
+
     fn events(&self, deps: PresenterDeps, cmd: CommandLine) {
         let v = &self.view;
 
-        let (p, view) = (self.presenter.clone(), v.clone());
+        let me = self.clone();
         v.wnd.on().wm_create(move |_| {
-            view.wnd.hwnd().SetTimer(TIMER_ID, TIMER_MS, None)?;
-            view.host.hwnd().SetFocus();
-            *p.borrow_mut() = Some(MainPresenter::new(deps.clone(), &cmd));
+            me.view.wnd.hwnd().SetTimer(TIMER_ID, TIMER_MS, None)?;
+            me.view.host.hwnd().SetFocus();
+            *me.presenter.borrow_mut() = Some(MainPresenter::new(deps.clone(), &cmd));
+            me.view.flush_popups();
             Ok(0)
         });
 
-        // The timer keeps firing while a modal dialog runs; skip ticks while the presenter is busy.
-        let p = self.presenter.clone();
+        let me = self.clone();
         v.wnd.on().wm_timer(TIMER_ID, move || {
-            with_presenter(&p, MainPresenter::tick);
+            me.call(MainPresenter::tick);
             Ok(())
         });
 
@@ -166,72 +187,92 @@ impl MainWindow {
             Ok(())
         });
 
-        let p = self.presenter.clone();
+        let me = self.clone();
         v.wnd.on().wm_close(move || {
-            with_presenter(&p, MainPresenter::exit);
+            me.call(MainPresenter::exit);
             Ok(())
         });
 
-        let (p, view) = (self.presenter.clone(), v.clone());
+        let me = self.clone();
         v.start.on().bn_clicked(move || {
-            let host = view.host.hwnd().GetWindowText().unwrap_or_default();
-            let clear = view.clear_history_selected();
-            with_presenter(&p, |pr| pr.start_stop(&host, clear));
+            let host = me.view.host.hwnd().GetWindowText().unwrap_or_default();
+            let clear = me.view.clear_history_selected();
+            me.call(|p| p.start_stop(&host, clear));
             Ok(())
         });
 
-        let (p, view) = (self.presenter.clone(), v.clone());
+        let me = self.clone();
         v.host.on().cbn_close_up(move || {
-            let clear = view.clear_history_selected();
-            with_presenter(&p, |pr| pr.history_closed(clear));
+            let clear = me.view.clear_history_selected();
+            me.call(|p| p.history_closed(clear));
             Ok(())
         });
 
-        let p = self.presenter.clone();
+        let me = self.clone();
         v.options.on().bn_clicked(move || {
-            with_presenter(&p, MainPresenter::options_clicked);
+            let mut form = None;
+            me.call(|p| form = Some(p.options_form()));
+            if let Some(edited) = form.and_then(|f| options_dialog::show(&me.view.wnd, &f)) {
+                me.call(|p| p.apply_options(&edited));
+            }
             Ok(())
         });
 
-        let p = self.presenter.clone();
+        let me = self.clone();
         v.exit.on().bn_clicked(move || {
-            with_presenter(&p, MainPresenter::exit);
+            me.call(MainPresenter::exit);
             Ok(())
         });
 
-        for (btn, kind, export) in [
-            (&v.copy_text, ExportKind::Text, false),
-            (&v.copy_html, ExportKind::Html, false),
-            (&v.export_text, ExportKind::Text, true),
-            (&v.export_html, ExportKind::Html, true),
-        ] {
-            let p = self.presenter.clone();
+        for (btn, kind) in [(&v.copy_text, ExportKind::Text), (&v.copy_html, ExportKind::Html)] {
+            let me = self.clone();
             btn.on().bn_clicked(move || {
-                with_presenter(&p, |pr| if export { pr.export(kind) } else { pr.copy(kind) });
+                me.call(|p| p.copy(kind));
                 Ok(())
             });
         }
 
-        let p = self.presenter.clone();
+        for (btn, kind) in [(&v.export_text, ExportKind::Text), (&v.export_html, ExportKind::Html)] {
+            let me = self.clone();
+            btn.on().bn_clicked(move || {
+                match me.view.save_path(kind) {
+                    Ok(Some(path)) => me.call(|p| p.export_to(kind, &path)),
+                    Ok(None) => {}
+                    Err(e) => me.view.show_message(&e.to_string()),
+                }
+                me.view.flush_popups();
+                Ok(())
+            });
+        }
+
+        let me = self.clone();
         v.list.on().nm_dbl_clk(move |item| {
             if let Ok(index) = usize::try_from(item.iItem) {
-                with_presenter(&p, |pr| pr.row_activated(index));
+                me.call(|p| p.row_activated(index));
             }
             Ok(())
         });
     }
 }
 
-/// Runs `f` unless the presenter is already handling a call further up the stack.
-fn with_presenter(p: &Rc<RefCell<Option<MainPresenter>>>, f: impl FnOnce(&mut MainPresenter)) {
-    if let Ok(mut guard) = p.try_borrow_mut()
-        && let Some(presenter) = guard.as_mut()
-    {
-        f(presenter);
-    }
-}
-
 impl View {
+    /// Shows queued popups; called only while the presenter is not borrowed.
+    fn flush_popups(&self) {
+        loop {
+            let next = {
+                let mut queue = self.popups.borrow_mut();
+                if queue.is_empty() { None } else { Some(queue.remove(0)) }
+            };
+            match next {
+                Some(Popup::Message(text)) => {
+                    let _ = self.wnd.hwnd().MessageBox(&text, "WinMTR", co::MB::ICONEXCLAMATION);
+                }
+                Some(Popup::Properties(props)) => properties_dialog::show(&self.wnd, &props),
+                None => break,
+            }
+        }
+    }
+
     /// Upstream: "Clear History" is the last combo entry.
     fn clear_history_selected(&self) -> bool {
         let items = self.host.items();
@@ -314,25 +355,11 @@ impl MainView for View {
     }
 
     fn show_message(&self, message: &str) {
-        let _ = self.wnd.hwnd().MessageBox(message, "WinMTR", co::MB::ICONEXCLAMATION);
+        self.popups.borrow_mut().push(Popup::Message(message.to_owned()));
     }
 
     fn show_properties(&self, properties: &HostProperties) {
-        properties_dialog::show(&self.wnd, properties);
-    }
-
-    fn edit_options(&self, current: &OptionsForm) -> Option<OptionsForm> {
-        options_dialog::show(&self.wnd, current)
-    }
-
-    fn ask_export_path(&self, kind: ExportKind) -> Option<PathBuf> {
-        match self.save_path(kind) {
-            Ok(path) => path,
-            Err(e) => {
-                self.show_message(&e.to_string());
-                None
-            }
-        }
+        self.popups.borrow_mut().push(Popup::Properties(Box::new(properties.clone())));
     }
 
     fn close(&self) {

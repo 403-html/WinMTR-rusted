@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::rc::Rc;
 
 use winmtr_domain::cmdline::CommandLine;
@@ -160,14 +161,18 @@ impl MainPresenter {
         }
     }
 
-    pub fn options_clicked(&mut self) {
-        let current = OptionsForm {
+    /// The Options dialog's initial field values.
+    pub fn options_form(&self) -> OptionsForm {
+        OptionsForm {
             interval: self.options.interval_text(),
             ping_size: self.options.ping_size().to_string(),
             max_lru: self.options.max_lru().to_string(),
             resolve_names: self.options.resolve_names(),
-        };
-        let Some(form) = self.deps.view.edit_options(&current) else { return };
+        }
+    }
+
+    /// The Options dialog was confirmed (upstream `WinMTROptions::OnOK` + `OnOptions`).
+    pub fn apply_options(&mut self, form: &OptionsForm) {
         let parsed = Options::new(
             atof(&form.interval),
             atoi(&form.ping_size).into(),
@@ -191,10 +196,10 @@ impl MainPresenter {
         self.report(self.deps.clipboard.set_text(&report));
     }
 
-    pub fn export(&self, kind: ExportKind) {
-        let Some(path) = self.deps.view.ask_export_path(kind) else { return };
+    /// Writes the report to `path`, chosen by the shell's save dialog.
+    pub fn export_to(&self, kind: ExportKind, path: &Path) {
         let report = self.report_text(kind);
-        self.report(self.deps.files.write(&path, &report).map_err(|e| e.to_string()));
+        self.report(self.deps.files.write(path, &report).map_err(|e| e.to_string()));
     }
 
     fn handle(&mut self, event: Event) {

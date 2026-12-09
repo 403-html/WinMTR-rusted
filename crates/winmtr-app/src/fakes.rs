@@ -93,7 +93,7 @@ use winmtr_domain::options::Options;
 use winmtr_domain::properties::HostProperties;
 
 use crate::ports::{Clipboard, FileSink, SettingsStore};
-use crate::view::{ExportKind, MainView, MainViewModel, OptionsForm};
+use crate::view::{MainView, MainViewModel};
 
 /// Settings kept in memory.
 #[derive(Debug, Default)]
@@ -153,9 +153,6 @@ pub struct RecordingView {
     pub host_text: RefCell<String>,
     pub messages: RefCell<Vec<String>>,
     pub properties: RefCell<Vec<HostProperties>>,
-    pub options_reply: RefCell<Option<OptionsForm>>,
-    pub options_shown: RefCell<Vec<OptionsForm>>,
-    pub export_path: RefCell<Option<PathBuf>>,
     pub closed: RefCell<bool>,
 }
 
@@ -182,13 +179,6 @@ impl MainView for RecordingView {
     }
     fn show_properties(&self, properties: &HostProperties) {
         self.properties.borrow_mut().push(properties.clone());
-    }
-    fn edit_options(&self, current: &OptionsForm) -> Option<OptionsForm> {
-        self.options_shown.borrow_mut().push(current.clone());
-        self.options_reply.borrow_mut().take()
-    }
-    fn ask_export_path(&self, _kind: ExportKind) -> Option<PathBuf> {
-        self.export_path.borrow().clone()
     }
     fn close(&self) {
         *self.closed.borrow_mut() = true;

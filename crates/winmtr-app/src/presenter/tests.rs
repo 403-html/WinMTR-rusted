@@ -220,14 +220,11 @@ fn copy_html_puts_the_html_report_on_the_clipboard() {
 }
 
 #[test]
-fn export_writes_to_the_chosen_file_and_does_nothing_when_cancelled() {
+fn export_writes_the_report_to_the_chosen_file() {
     let mut h = harness();
     h.trace_to_target();
     h.stop();
-    h.presenter.export(ExportKind::Text);
-    assert_eq!(h.files.0.borrow().len(), 0);
-    *h.view.export_path.borrow_mut() = Some(PathBuf::from("out.html"));
-    h.presenter.export(ExportKind::Html);
+    h.presenter.export_to(ExportKind::Html, &PathBuf::from("out.html"));
     let files = h.files.0.borrow();
     assert_eq!(files[0].0, PathBuf::from("out.html"));
     assert!(files[0].1.starts_with("<html>"));
@@ -244,15 +241,8 @@ fn export_before_any_trace_lists_30_unanswered_hops_like_upstream() {
 #[test]
 fn options_dialog_shows_current_values_and_saves_valid_changes() {
     let mut h = harness();
-    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
-        interval: "2.5".into(),
-        ping_size: "128".into(),
-        max_lru: "10".into(),
-        resolve_names: false,
-    });
-    h.presenter.options_clicked();
     assert_eq!(
-        h.view.options_shown.borrow()[0],
+        h.presenter.options_form(),
         OptionsForm {
             interval: "1.0".into(),
             ping_size: "64".into(),
@@ -260,6 +250,12 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
             resolve_names: true
         }
     );
+    h.presenter.apply_options(&OptionsForm {
+        interval: "2.5".into(),
+        ping_size: "128".into(),
+        max_lru: "10".into(),
+        resolve_names: false,
+    });
     let o = h.presenter.options();
     assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (2500, 128, 10, false));
     assert_eq!(*h.settings.options.borrow(), Some(o));
@@ -268,13 +264,12 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
 #[test]
 fn invalid_options_are_reported_and_not_saved() {
     let mut h = harness();
-    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
+    h.presenter.apply_options(&OptionsForm {
         interval: "1".into(),
         ping_size: "99999".into(),
         max_lru: "10".into(),
         resolve_names: true,
     });
-    h.presenter.options_clicked();
     assert_eq!(h.view.messages.borrow().len(), 1);
     assert_eq!(h.presenter.options(), Options::default());
     assert!(h.settings.options.borrow().is_none());
@@ -287,13 +282,12 @@ fn shrinking_max_lru_trims_saved_history() {
         h.presenter.start_stop(host, false);
         h.stop();
     }
-    *h.view.options_reply.borrow_mut() = Some(OptionsForm {
+    h.presenter.apply_options(&OptionsForm {
         interval: "1.0".into(),
         ping_size: "64".into(),
         max_lru: "2".into(),
         resolve_names: true,
     });
-    h.presenter.options_clicked();
     let saved = h.settings.history.borrow().clone().unwrap();
     assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["1.1.1.1", "2.2.2.2"]);
 }
