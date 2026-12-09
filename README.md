@@ -10,7 +10,7 @@ See [docs/PORTING_PLAN.md](docs/PORTING_PLAN.md).
 
 ```
 cargo build --release
-targetelease\WinMTR.exe github.com
+target\release\WinMTR.exe github.com
 ```
 
 Command line (same as upstream): `WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--help|-h] host`
