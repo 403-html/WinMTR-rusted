@@ -3,5 +3,12 @@
 version = 4
 
 [[package]]
+name = "winmtr-app"
+version = "0.1.0"
+dependencies = [
+ "winmtr-domain",
+]
+
+[[package]]
 name = "winmtr-domain"
 version = "0.1.0"
