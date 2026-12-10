@@ -77,7 +77,7 @@ It sends ICMP echo requests and DNS lookups only for the host you ask it to trac
 and keeps its settings and host history locally in the Windows registry. If you turn
 on "Show AS numbers" (`-z`), which is off by default, the public addresses of the hops
 on the route are also sent as DNS queries to Team Cymru's IP-to-ASN service
-([privacy policy](https://www.team-cymru.com/privacy-policy)); private addresses never are.
+([privacy policy](https://www.team-cymru.com/privacy)); private addresses never are.
 
 ## License
 
