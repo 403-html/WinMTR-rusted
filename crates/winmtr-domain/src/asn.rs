@@ -52,6 +52,7 @@ pub fn is_public(addr: IpAddr) -> bool {
 fn is_public_v4(a: Ipv4Addr) -> bool {
     let [b0, b1, ..] = a.octets();
     let shared = b0 == 100 && (64..128).contains(&b1); // 100.64.0.0/10
+    let benchmarking = b0 == 198 && (b1 == 18 || b1 == 19); // 198.18.0.0/15
     !(a.is_private()
         || a.is_loopback()
         || a.is_link_local()
@@ -60,23 +61,36 @@ fn is_public_v4(a: Ipv4Addr) -> bool {
         || a.is_documentation()
         || a.is_multicast()
         || shared
+        || benchmarking
         || b0 == 0
         || b0 >= 240)
 }
 
 fn is_public_v6(a: Ipv6Addr) -> bool {
-    if let Some(v4) = a.to_ipv4_mapped() {
+    // IPv4 inside IPv6: mapped and compatible (::/96), 6to4 and NAT64.
+    if let Some(v4) = a.to_ipv4() {
         return is_public_v4(v4);
     }
-    let s0 = a.segments()[0];
+    let (seg, o) = (a.segments(), a.octets());
+    if seg[0] == 0x2002 {
+        return is_public_v4(Ipv4Addr::new(o[2], o[3], o[4], o[5]));
+    }
+    if seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return is_public_v4(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+    }
+    let s0 = seg[0];
     let unique_local = (s0 & 0xfe00) == 0xfc00; // fc00::/7
     let link_local = (s0 & 0xffc0) == 0xfe80; // fe80::/10
-    let documentation = s0 == 0x2001 && a.segments()[1] == 0xdb8;
+    let site_local = (s0 & 0xffc0) == 0xfec0; // fec0::/10, deprecated
+    let local_nat64 = s0 == 0x64 && seg[1] == 0xff9b && seg[2] == 1; // 64:ff9b:1::/48
+    let documentation = s0 == 0x2001 && seg[1] == 0xdb8;
     !(a.is_loopback()
         || a.is_unspecified()
         || a.is_multicast()
         || unique_local
         || link_local
+        || site_local
+        || local_nat64
         || documentation)
 }
 
@@ -165,6 +179,23 @@ mod tests {
             assert_eq!(origin_query(ip(a)), None, "{a}");
         }
         assert!(is_public(ip("::ffff:1.1.1.1")));
+    }
+
+    #[test]
+    fn private_addresses_inside_ipv6_wrappers_are_never_asked_about() {
+        for a in [
+            "198.18.0.1",
+            "198.19.255.1",
+            "2002:c0a8:101::1",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::1",
+            "fec0::1",
+            "::192.168.1.1",
+        ] {
+            assert_eq!(origin_query(ip(a)), None, "{a}");
+        }
+        assert!(is_public(ip("2002:0101:0101::1")));
+        assert!(is_public(ip("64:ff9b::101:101")));
     }
 
     #[test]

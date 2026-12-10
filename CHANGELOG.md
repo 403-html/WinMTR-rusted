@@ -15,6 +15,8 @@ and are independent of upstream WinMTR's version numbers; see
 - Host names from reverse DNS and AS owners from TXT answers lose control and
   bidi characters and are cut to a sane length, so a hop's DNS can no longer
   forge report rows, send terminal escapes to the console or disguise a name.
+- The AS lookup no longer sends private addresses wrapped in IPv6 (6to4, NAT64,
+  IPv4-compatible), site-local IPv6 or 198.18.0.0/15 to Team Cymru.
 
 ## [1.2.1] - 2026-12-10
 
