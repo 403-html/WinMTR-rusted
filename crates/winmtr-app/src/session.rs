@@ -502,4 +502,31 @@ mod tests {
         TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(2)).unwrap(), d).wait();
         assert_eq!(*log.0.lock().unwrap(), Vec::<Duration>::new());
     }
+
+    #[test]
+    fn a_long_run_starts_at_most_one_lookup_per_hop() {
+        #[derive(Default)]
+        struct Counting(std::sync::atomic::AtomicUsize);
+        impl Resolver for Counting {
+            fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, crate::ports::ResolveError> {
+                Err(crate::ports::ResolveError { host: host.to_owned() })
+            }
+            fn reverse(&self, _: IpAddr) -> Option<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }
+        let resolver = Arc::new(Counting::default());
+        let d = SessionDeps {
+            prober: Arc::new(three_hop_route()),
+            resolver: resolver.clone(),
+            sleeper: Arc::new(NoSleep),
+            txt: Arc::new(FakeTxt::default()),
+        };
+        let t =
+            TraceSession::start_cycles(TARGET, Options::default(), Cycles::from_arg(Some(500)).unwrap(), d)
+                .wait();
+        assert!(t.visible().iter().all(|h| h.stats().sent() == 500));
+        assert!(resolver.0.load(Ordering::SeqCst) <= winmtr_domain::table::MAX_HOPS);
+    }
 }
