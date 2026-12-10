@@ -75,6 +75,11 @@ cadence is unchanged: one probe per hop per interval, none skipped.
   RTT is capped at the time the request measurably took (monotonic clock).
   Counters saturate instead of wrapping.
 - **Best stuck at 0** when the first probe to a hop was lost. The first answer seeds it.
+- **Ping refused by the computer** ([WinMTR bug 4](https://sourceforge.net/p/winmtr/bugs/4/),
+  "Unable to get raw socket!"). The port never needed raw sockets or admin
+  rights. When the system refuses an echo request (access denied) the row now says
+  "Ping blocked on this computer (access denied).", and ICMP statuses returned with a
+  failed call (e.g. "General failure.") label the hop, instead of empty rows.
 
 ## Beyond parity
 

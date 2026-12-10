@@ -10,6 +10,9 @@ and are independent of upstream WinMTR's version numbers; see
 - Round-trip times can no longer be larger than the time the request took
   ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/) and [2](https://sourceforge.net/p/winmtr/bugs/2/), negative times).
 - Best no longer stays 0 when the first probe to a hop was lost.
+- When Windows refuses to send pings, rows say "Ping blocked on this computer
+  (access denied)." instead of showing no response ([WinMTR bug 4](https://sourceforge.net/p/winmtr/bugs/4/)). Other errors
+  Windows reports for a failed ping, such as having no route, label the hop too.
 
 ## [1.1.0] - 2026-12-09
 

@@ -6,7 +6,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{GetLastError, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     ICMP_ECHO_REPLY, ICMPV6_ECHO_REPLY_LH, IP_OPTION_INFORMATION, Icmp6CreateFile, Icmp6SendEcho2,
     IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho,
@@ -17,7 +17,7 @@ use winmtr_domain::options::MAX_PING_SIZE;
 use winmtr_domain::outcome::{ProbeOutcome, bounded_rtt_ms};
 use winmtr_domain::table::Ttl;
 
-use crate::icmp_status::{StatusKind, classify};
+use crate::icmp_status::{StatusKind, classify, classify_failure};
 use crate::sockaddr;
 
 /// Upstream `IPFLAG_DONT_FRAGMENT`.
@@ -79,7 +79,7 @@ impl IcmpProber {
         };
         let elapsed = started.elapsed();
         if count == 0 {
-            return ProbeOutcome::NoReply;
+            return no_reply();
         }
         // SAFETY: on success the buffer starts with an ICMP_ECHO_REPLY; it is aligned (u64 storage).
         let echo = unsafe { &*reply.as_ptr().cast::<ICMP_ECHO_REPLY>() };
@@ -126,7 +126,7 @@ impl IcmpProber {
         };
         let elapsed = started.elapsed();
         if count == 0 {
-            return ProbeOutcome::NoReply;
+            return no_reply();
         }
         // SAFETY: on success the buffer starts with an ICMPV6_ECHO_REPLY; it is aligned (u64 storage).
         let echo = unsafe { &*reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>() };
@@ -145,6 +145,13 @@ impl IcmpProber {
 /// Reply storage; u64 elements keep the reply header suitably aligned.
 fn reply_buffer() -> Vec<u64> {
     vec![0_u64; REPLY_BUFFER.div_ceil(8)]
+}
+
+/// Why a call got no reply. Must run right after the call, on the same thread.
+fn no_reply() -> ProbeOutcome {
+    // SAFETY: no arguments; reads this thread's last-error value.
+    let code = unsafe { GetLastError() }.0;
+    classify_failure(code).map_or(ProbeOutcome::NoReply, ProbeOutcome::Error)
 }
 
 impl Drop for IcmpProber {

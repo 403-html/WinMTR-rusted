@@ -25,6 +25,8 @@ pub enum IcmpError {
     OptionTooBig,
     BadDestination,
     GeneralFailure,
+    /// The system refused to send the echo request.
+    PingBlocked,
 }
 
 impl IcmpError {
@@ -51,6 +53,7 @@ impl IcmpError {
             Self::OptionTooBig => "An IP option was too big.",
             Self::BadDestination => "Bad destination.",
             Self::GeneralFailure => "General failure.",
+            Self::PingBlocked => "Ping blocked on this computer (access denied).",
         }
     }
 }
@@ -88,6 +91,11 @@ mod tests {
     fn rtt_is_capped_at_the_measured_call_time_rounded_up() {
         assert_eq!(bounded_rtt_ms(u32::MAX - 2317, Duration::from_micros(10_200)), 11);
         assert_eq!(bounded_rtt_ms(50, Duration::from_millis(5)), 5);
+    }
+
+    #[test]
+    fn local_refusal_has_its_own_text() {
+        assert_eq!(PingBlocked.message(), "Ping blocked on this computer (access denied).");
     }
 
     #[test]
