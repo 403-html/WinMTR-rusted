@@ -139,7 +139,8 @@ jobs:
           you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
 
           Based on [WinMTR v0.92](https://github.com/WinMTR/WinMTR-Official). GPL-2.0-only.
-          See the [Code signing policy](https://github.com/403-html/WinMTR-rusted#code-signing-policy).
+          The exes are not code-signed yet, so Windows SmartScreen may warn on first run:
+          **More info → Run anyway**.
           NOTES
           sed -i 's/^          //' notes.md
       - name: Publish
