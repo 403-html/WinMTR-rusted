@@ -43,8 +43,8 @@ jobs:
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.target == 'x86_64-pc-windows-msvc'
-        run: cargo test --workspace --release
-      - run: cargo build --release -p winmtr -p winmtr-cli --target ${{ matrix.target }}
+        run: cargo test --locked --workspace --release
+      - run: cargo build --locked --release -p winmtr -p winmtr-cli --target ${{ matrix.target }}
       - name: Stage files
         shell: bash
         run: |
