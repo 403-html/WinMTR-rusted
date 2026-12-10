@@ -6,6 +6,9 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Fixed
+- Ctrl+A selects all text in the host box ([White-Tiger/WinMTR](https://github.com/White-Tiger/WinMTR) to-do list).
+
 ## [1.2.0] - 2026-12-10
 
 Fixes for bugs WinMTR always had, and starting a trace at a later hop.

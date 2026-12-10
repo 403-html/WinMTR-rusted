@@ -189,6 +189,7 @@ pub struct RecordingView {
     pub models: RefCell<Vec<MainViewModel>>,
     pub history: RefCell<Vec<String>>,
     pub host_text: RefCell<String>,
+    pub host_selections: RefCell<usize>,
     pub messages: RefCell<Vec<String>>,
     pub properties: RefCell<Vec<HostProperties>>,
     pub closed: RefCell<bool>,
@@ -211,6 +212,9 @@ impl MainView for RecordingView {
     }
     fn set_host_text(&self, host: &str) {
         host.clone_into(&mut self.host_text.borrow_mut());
+    }
+    fn select_host_text(&self) {
+        *self.host_selections.borrow_mut() += 1;
     }
     fn show_message(&self, message: &str) {
         self.messages.borrow_mut().push(message.to_owned());

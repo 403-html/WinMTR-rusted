@@ -65,6 +65,7 @@ pub trait MainView {
     /// Replaces the host combo list; the last entry is always "Clear History".
     fn show_history(&self, entries: &[String]);
     fn set_host_text(&self, host: &str);
+    fn select_host_text(&self);
     fn show_message(&self, message: &str);
     fn show_properties(&self, properties: &HostProperties);
     fn close(&self);

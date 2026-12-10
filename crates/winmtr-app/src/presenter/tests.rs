@@ -452,3 +452,14 @@ fn single_hop_trace_keeps_updating() {
     h.tick_until("more probes sent", |h| h.view.last_model().rows[0][3].parse::<u32>().unwrap() > first + 2);
     h.stop();
 }
+
+#[test]
+fn ctrl_a_selects_the_host_text_only_while_it_can_be_edited() {
+    let mut h = harness();
+    h.presenter.select_all();
+    assert_eq!(*h.view.host_selections.borrow(), 1);
+    h.presenter.start_stop("dns.google", false);
+    h.presenter.select_all();
+    assert_eq!(*h.view.host_selections.borrow(), 1);
+    h.stop();
+}
