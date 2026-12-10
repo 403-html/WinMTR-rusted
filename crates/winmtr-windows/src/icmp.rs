@@ -4,7 +4,7 @@
 #![allow(unsafe_code)] // FFI boundary; every block documents its invariants.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::IpHelper::{
@@ -14,7 +14,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 
 use winmtr_app::ports::Prober;
 use winmtr_domain::options::MAX_PING_SIZE;
-use winmtr_domain::outcome::ProbeOutcome;
+use winmtr_domain::outcome::{ProbeOutcome, bounded_rtt_ms};
 use winmtr_domain::table::Ttl;
 
 use crate::icmp_status::{StatusKind, classify};
@@ -62,6 +62,7 @@ impl IcmpProber {
         timeout_ms: u32,
     ) -> ProbeOutcome {
         let mut reply = reply_buffer();
+        let started = Instant::now();
         // SAFETY: request/reply buffers outlive the call and their sizes are passed
         // exactly; `options` is borrowed for the duration of the call.
         let count = unsafe {
@@ -76,6 +77,7 @@ impl IcmpProber {
                 timeout_ms,
             )
         };
+        let elapsed = started.elapsed();
         if count == 0 {
             return ProbeOutcome::NoReply;
         }
@@ -84,7 +86,7 @@ impl IcmpProber {
         match classify(echo.Status) {
             StatusKind::Answer => ProbeOutcome::Reply {
                 from: IpAddr::V4(Ipv4Addr::from(echo.Address.to_ne_bytes())),
-                rtt_ms: echo.RoundTripTime,
+                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
             },
             StatusKind::Error(err) => ProbeOutcome::Error(err),
         }
@@ -103,6 +105,7 @@ impl IcmpProber {
         let source = sockaddr::v6(Ipv6Addr::UNSPECIFIED);
         let destination = sockaddr::v6(target);
         let mut reply = reply_buffer();
+        let started = Instant::now();
         // SAFETY: synchronous call (no event, no APC); every buffer outlives it
         // and its size is passed exactly; the sockaddrs and options live on the stack.
         let count = unsafe {
@@ -121,6 +124,7 @@ impl IcmpProber {
                 timeout_ms,
             )
         };
+        let elapsed = started.elapsed();
         if count == 0 {
             return ProbeOutcome::NoReply;
         }
@@ -131,7 +135,7 @@ impl IcmpProber {
         match classify(echo.Status) {
             StatusKind::Answer => ProbeOutcome::Reply {
                 from: IpAddr::V6(sockaddr::ipv6_from_words(words)),
-                rtt_ms: echo.RoundTripTime,
+                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
             },
             StatusKind::Error(err) => ProbeOutcome::Error(err),
         }

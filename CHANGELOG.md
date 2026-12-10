@@ -7,6 +7,8 @@ and are independent of upstream WinMTR's version numbers; see
 ## [Unreleased]
 
 ### Fixed
+- Round-trip times can no longer be larger than the time the request took
+  ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/) and [2](https://sourceforge.net/p/winmtr/bugs/2/), negative times).
 - Best no longer stays 0 when the first probe to a hop was lost.
 
 ## [1.1.0] - 2026-12-09

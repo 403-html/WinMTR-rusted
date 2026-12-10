@@ -70,6 +70,10 @@ See also `docs/PORTING_PLAN.md` §3.
 
 Upstream behaviors that were reproduced in 1.0.0 and are now fixed. Probing
 cadence is unchanged: one probe per hop per interval, none skipped.
+- **Implausible round-trip times** ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/),
+  [2](https://sourceforge.net/p/winmtr/bugs/2/): negative times). A reported
+  RTT is capped at the time the request measurably took (monotonic clock).
+  Counters saturate instead of wrapping.
 - **Best stuck at 0** when the first probe to a hop was lost. The first answer seeds it.
 
 ## Beyond parity
