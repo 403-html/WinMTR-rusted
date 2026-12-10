@@ -463,3 +463,9 @@ fn ctrl_a_selects_the_host_text_only_while_it_can_be_edited() {
     assert_eq!(*h.view.host_selections.borrow(), 1);
     h.stop();
 }
+
+#[test]
+fn product_line_is_name_version_and_origin() {
+    let expected = format!("WinMTR-rusted v{} - Rust port of WinMTR v0.92", env!("CARGO_PKG_VERSION"));
+    assert_eq!(PRODUCT_LINE, expected);
+}

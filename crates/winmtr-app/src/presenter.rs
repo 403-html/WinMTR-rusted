@@ -24,11 +24,8 @@ use crate::target::resolve_target;
 use crate::view::{ExportKind, MainView, MainViewModel, OptionsForm};
 
 /// Status-bar product line (upstream `IDS_STRING_SB_NAME`, re-attributed).
-pub const PRODUCT_LINE: &str = concat!(
-    "WinMTR-rusted v",
-    env!("CARGO_PKG_VERSION"),
-    " GPL V2 - Rust port of WinMTR v0.92 by Appnor MSP"
-);
+pub const PRODUCT_LINE: &str =
+    concat!("WinMTR-rusted v", env!("CARGO_PKG_VERSION"), " - Rust port of WinMTR v0.92");
 
 /// Ticks between table refreshes (10 x 100 ms = 1 s, as upstream).
 const REFRESH_EVERY: u32 = 10;
