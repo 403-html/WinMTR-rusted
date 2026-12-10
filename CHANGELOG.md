@@ -7,6 +7,10 @@ and are independent of upstream WinMTR's version numbers; see
 ## [Unreleased]
 
 ### Fixed
+- A probe that fails at once (no network, ping blocked) no longer makes that hop
+  send probes in a busy loop; every hop keeps one probe per interval.
+- With an interval above 5 seconds, hops that never answer are no longer probed
+  every 5 seconds.
 - Round-trip times can no longer be larger than the time the request took
   ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/) and [2](https://sourceforge.net/p/winmtr/bugs/2/), negative times).
 - Best no longer stays 0 when the first probe to a hop was lost.

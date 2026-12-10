@@ -11,7 +11,7 @@ screen in the running app.
 |---|---|---|
 | ICMP echo via `IcmpSendEcho`, no admin rights | `winmtr-windows::icmp` | Unit (loopback), Live |
 | One worker per TTL 1..30, DF flag, payload of spaces, 5 s timeout | `winmtr-app::session`, `icmp` | Unit |
-| Sleep `interval - rtt` after an answer, none after a timeout | `session::Worker` | Unit |
+| Sleep `interval - rtt` after an answer; after no answer, sleep what is left of the interval (upstream: none, see below) | `session::Worker` | Unit |
 | `IP_SUCCESS` / `IP_TTL_EXPIRED_TRANSIT` count as replies; 18 error texts | `icmp_status`, `outcome` | Unit |
 | Visible hops: stop at target, else trim trailing repeats | `table::visible_hops` | Unit (incl. quirk at TTL 30) |
 | Workers beyond the last visible hop stop | `session` | Unit |
@@ -70,6 +70,12 @@ See also `docs/PORTING_PLAN.md` §3.
 
 Upstream behaviors that were reproduced in 1.0.0 and are now fixed. Probing
 cadence is unchanged: one probe per hop per interval, none skipped.
+- **Busy loop when a probe fails at once.** Upstream sent the next probe right
+  away after any probe without a reply, assuming it had waited the 5 s timeout.
+  A request that fails immediately (no network, ping blocked) made it probe in
+  a tight loop and inflate Sent. It now waits out the rest of the interval.
+- **Silent hops probed faster than the interval.** With an interval above 5 s,
+  hops that never answered were probed every 5 s. Same fix.
 - **Implausible round-trip times** ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/),
   [2](https://sourceforge.net/p/winmtr/bugs/2/): negative times). A reported
   RTT is capped at the time the request measurably took (monotonic clock).
