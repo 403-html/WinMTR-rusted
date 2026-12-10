@@ -28,6 +28,8 @@ Grab the zip from the [latest release](https://github.com/403-html/WinMTR-rusted
 Like the original, it has a `WinMTR-64` and a `WinMTR-32` folder (plus `WinMTR-ARM64`),
 each with `WinMTR.exe`: no installer, nothing else to install. Not sure which
 one? Use `WinMTR-64`.
+The exes aren't code-signed yet, so Windows SmartScreen may ask first:
+**More info → Run anyway**.
 
 Next to it is `WinMTR-cli.exe`, for when you want the report without the window,
 say for a script or to paste into a support ticket:
@@ -58,6 +60,7 @@ Added since: `-4`/`-6` (IP version), `-z` (AS numbers), `-f N` (start at hop N).
 WinMTR-rusted has its own version numbers (1.0.0 is the first, at full parity), separate from the
 original's v0.92. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
+<!-- Restore when releases are signed (docs/CODE_SIGNING.md):
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
@@ -70,8 +73,11 @@ tagged source, and every signing request is approved manually.
 Team roles:
 - Committers and reviewers: [403-html](https://github.com/403-html)
 - Approvers: [403-html](https://github.com/403-html) (repository owner)
+-->
 
-Privacy: this program will not transfer any information to other networked systems
+## Privacy
+
+This program will not transfer any information to other networked systems
 unless specifically requested by the user or the person installing or operating it.
 It sends ICMP echo requests and DNS lookups only for the host you ask it to trace,
 and keeps its settings and host history locally in the Windows registry. If you turn

@@ -3,7 +3,10 @@
 Unsigned `WinMTR.exe` builds trigger Windows SmartScreen's "Unknown publisher"
 warning. [SignPath Foundation](https://signpath.org) signs open-source projects for
 free. This page is the maintainer checklist; the public policy is the
-[Code signing policy](../README.md#code-signing-policy) section of the README.
+"Code signing policy" section of the README, kept commented out until releases are signed.
+
+Status: not signed. SignPath Foundation declined the first application (not enough
+public visibility yet); reapply later.
 
 ## How it fits the release workflow
 
