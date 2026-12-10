@@ -142,7 +142,7 @@ impl MainPresenter {
             self.save_history();
             self.show_history();
         }
-        self.table = HopTable::new(target);
+        self.table = HopTable::new(target).starting_at(self.options.first_hop());
         self.handle(Event::StartStop);
     }
 
@@ -193,6 +193,7 @@ impl MainPresenter {
             resolve_names: self.options.resolve_names(),
             ip_version: self.options.ip_version(),
             as_lookup: self.options.as_lookup(),
+            first_hop: self.options.first_hop().get().to_string(),
         }
     }
 
@@ -204,7 +205,10 @@ impl MainPresenter {
             atoi(&form.max_lru).into(),
             form.resolve_names,
         )
-        .map(|o| o.with_ip_version(form.ip_version).with_as_lookup(form.as_lookup));
+        .and_then(|o| {
+            let first_hop = Options::parse_first_hop(atoi(&form.first_hop).into())?;
+            Ok(o.with_ip_version(form.ip_version).with_as_lookup(form.as_lookup).with_first_hop(first_hop))
+        });
         match parsed {
             Ok(options) => {
                 self.options = options;
@@ -257,8 +261,9 @@ impl MainPresenter {
     }
 
     fn refresh_rows(&mut self) {
-        self.rows = self
-            .current_table()
+        let table = self.current_table();
+        let first = usize::from(table.first_hop().get());
+        self.rows = table
             .visible()
             .iter()
             .enumerate()
@@ -266,7 +271,7 @@ impl MainPresenter {
                 let r = ReportRow::from_hop(hop);
                 [
                     r.host,
-                    (i + 1).to_string(),
+                    (first + i).to_string(),
                     r.loss_percent.to_string(),
                     r.sent.to_string(),
                     r.received.to_string(),

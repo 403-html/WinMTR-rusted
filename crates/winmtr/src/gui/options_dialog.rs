@@ -122,6 +122,8 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
     let resolve = check(&wnd, "Resolve names", (240, 181), 120, current.resolve_names);
     label(&wnd, "IP version:", (22, 213));
     let ip_version = ip_version_combo(&wnd, current.ip_version, (118, 209));
+    label(&wnd, "Start at hop:", (240, 213));
+    let first_hop = edit(&wnd, &current.first_hop, (304, 209), true);
     let as_lookup =
         check(&wnd, "Show AS numbers (asks Team Cymru's DNS service)", (22, 241), 330, current.as_lookup);
     let ok = gui::Button::new(
@@ -165,6 +167,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             resolve_names: resolve.is_checked(),
             ip_version: selected_ip_version(&ip_version),
             as_lookup: as_lookup.is_checked(),
+            first_hop: first_hop.text().unwrap_or_default(),
         });
         w2.close();
         Ok(())

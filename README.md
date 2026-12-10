@@ -51,6 +51,8 @@ Command line, same as the original:
 WinMTR [--interval|-i SEC] [--size|-s BYTES] [--maxLRU|-m N] [--numeric|-n] [--help|-h] host
 ```
 
+Added since: `-4`/`-6` (IP version), `-z` (AS numbers), `-f N` (start at hop N).
+
 ## Versions
 
 WinMTR-rusted has its own version numbers (1.0.0 is the first, at full parity), separate from the

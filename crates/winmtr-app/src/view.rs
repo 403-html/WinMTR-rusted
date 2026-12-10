@@ -41,6 +41,8 @@ pub struct OptionsForm {
     pub resolve_names: bool,
     pub ip_version: IpVersion,
     pub as_lookup: bool,
+    /// "Start at hop" (first TTL probed).
+    pub first_hop: String,
 }
 
 /// Which export the user asked for.

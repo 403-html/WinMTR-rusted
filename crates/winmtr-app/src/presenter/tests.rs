@@ -275,6 +275,7 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
             resolve_names: true,
             ip_version: IpVersion::Auto,
             as_lookup: false,
+            first_hop: "1".into(),
         }
     );
     h.presenter.apply_options(&OptionsForm {
@@ -284,6 +285,7 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
         resolve_names: false,
         ip_version: IpVersion::Auto,
         as_lookup: false,
+        first_hop: "1".into(),
     });
     let o = h.presenter.options();
     assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (2500, 128, 10, false));
@@ -300,6 +302,7 @@ fn invalid_options_are_reported_and_not_saved() {
         resolve_names: true,
         ip_version: IpVersion::Auto,
         as_lookup: false,
+        first_hop: "1".into(),
     });
     assert_eq!(h.view.messages.borrow().len(), 1);
     assert_eq!(h.presenter.options(), Options::default());
@@ -320,6 +323,7 @@ fn shrinking_max_lru_trims_saved_history() {
         resolve_names: true,
         ip_version: IpVersion::Auto,
         as_lookup: false,
+        first_hop: "1".into(),
     });
     let saved = h.settings.history.borrow().clone().unwrap();
     assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["1.1.1.1", "2.2.2.2"]);
@@ -405,4 +409,33 @@ fn as_lookup_option_is_applied_and_saved() {
     assert!(h.presenter.options().as_lookup());
     assert_eq!(h.settings.options.borrow().map(|o| o.as_lookup()), Some(true));
     assert!(h.presenter.options_form().as_lookup);
+}
+
+#[test]
+fn start_at_hop_numbers_rows_by_their_real_hop() {
+    let mut h = harness_with("-f 2", MemorySettings::default());
+    h.presenter.start_stop("dns.google", false);
+    h.tick_until("two rows with replies", |h| {
+        let m = h.view.last_model();
+        m.rows.len() == 2 && m.rows.iter().all(|r| r[4] != "0")
+    });
+    let m = h.view.last_model();
+    assert_eq!((m.rows[0][0].as_str(), m.rows[0][1].as_str()), ("10.0.0.2", "2"));
+    assert_eq!((m.rows[1][0].as_str(), m.rows[1][1].as_str()), ("8.8.8.8", "3"));
+    h.stop();
+}
+
+#[test]
+fn start_at_hop_option_is_validated_and_saved() {
+    let mut h = harness();
+    let mut form = h.presenter.options_form();
+    assert_eq!(form.first_hop, "1");
+    form.first_hop = "31".into();
+    h.presenter.apply_options(&form);
+    assert_eq!(*h.view.messages.borrow(), vec!["Start at hop must be between 1 and 30 (got 31).".to_owned()]);
+    assert!(h.settings.options.borrow().is_none());
+    form.first_hop = "4".into();
+    h.presenter.apply_options(&form);
+    assert_eq!(h.settings.options.borrow().map(|o| o.first_hop().get()), Some(4));
+    assert_eq!(h.presenter.options_form().first_hop, "4");
 }

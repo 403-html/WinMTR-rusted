@@ -17,6 +17,9 @@ pub const MAX_HOPS: usize = MAX_TTL as usize;
 pub struct Ttl(u8);
 
 impl Ttl {
+    /// TTL 1, where traces start by default.
+    pub const FIRST: Ttl = Ttl(1);
+
     /// Returns `None` outside `1..=MAX_HOPS`.
     pub fn new(value: u8) -> Option<Self> {
         (1..=MAX_TTL).contains(&value).then_some(Self(value))
@@ -37,12 +40,24 @@ impl Ttl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HopTable {
     target: IpAddr,
+    first: Ttl,
     hops: Vec<Hop>,
 }
 
 impl HopTable {
     pub fn new(target: IpAddr) -> Self {
-        Self { target, hops: vec![Hop::default(); MAX_HOPS] }
+        Self { target, first: Ttl::FIRST, hops: vec![Hop::default(); MAX_HOPS] }
+    }
+
+    /// A table whose trace starts at `first`: hops before it are not shown.
+    #[must_use]
+    pub fn starting_at(self, first: Ttl) -> Self {
+        Self { first, ..self }
+    }
+
+    /// The first TTL that is probed and shown.
+    pub fn first_hop(&self) -> Ttl {
+        self.first
     }
 
     pub fn target(&self) -> IpAddr {
@@ -77,21 +92,24 @@ impl HopTable {
         self.hops[ttl.index()].set_as_info(info);
     }
 
-    /// Number of hops to display and to keep probing (upstream `GetMax`).
+    /// The last TTL to display and to keep probing (upstream `GetMax`).
     pub fn visible_hops(&self) -> usize {
         let addr = |i: usize| self.hops[i].address();
         let mut max = (0..MAX_HOPS).find(|&i| addr(i) == Some(self.target)).map_or(MAX_HOPS, |i| i + 1);
         if max == MAX_HOPS {
-            while max > 1 && addr(max - 1).is_some() && addr(max - 1) == addr(max - 2) {
+            while max > usize::from(self.first.get())
+                && addr(max - 1).is_some()
+                && addr(max - 1) == addr(max - 2)
+            {
                 max -= 1;
             }
         }
         max
     }
 
-    /// The hops to display, in TTL order.
+    /// The hops to display, in TTL order, starting at the first hop.
     pub fn visible(&self) -> &[Hop] {
-        &self.hops[..self.visible_hops()]
+        &self.hops[self.first.index()..self.visible_hops()]
     }
 }
 
@@ -188,6 +206,27 @@ mod tests {
         let mut t = HopTable::new(TARGET);
         t.record(ttl(1), reply([10, 0, 0, 1], 1));
         assert_eq!(t.visible_hops(), 30);
+    }
+
+    #[test]
+    fn starting_at_a_later_hop_hides_the_earlier_ones() {
+        let mut t = HopTable::new(TARGET).starting_at(ttl(3));
+        t.record(ttl(3), reply([10, 0, 0, 3], 1));
+        t.record(ttl(5), reply([8, 8, 8, 8], 9));
+        assert_eq!(t.first_hop(), ttl(3));
+        assert_eq!(t.visible_hops(), 5);
+        let shown: Vec<_> = t.visible().iter().map(Hop::address).collect();
+        assert_eq!(shown, vec![Some(IpAddr::from([10, 0, 0, 3])), None, Some(TARGET)]);
+    }
+
+    #[test]
+    fn trailing_trim_stops_at_the_first_hop() {
+        let mut t = HopTable::new(TARGET).starting_at(ttl(4));
+        for n in 4..=30 {
+            t.record(ttl(n), reply([10, 0, 0, 4], 1));
+        }
+        assert_eq!(t.visible_hops(), 4);
+        assert_eq!(t.visible().len(), 1);
     }
 
     #[test]

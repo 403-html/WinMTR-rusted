@@ -24,6 +24,8 @@ pub struct CommandLine {
     pub count: Option<i32>,
     /// `-z`/`--aslookup`: show the AS of each hop (not in upstream; mtr's `-z`).
     pub as_lookup: bool,
+    /// `-f`/`--first-ttl`: the first hop to probe (not in upstream; mtr's `-f`).
+    pub first_hop: Option<i32>,
 }
 
 impl CommandLine {
@@ -54,6 +56,7 @@ impl CommandLine {
             },
             count: find_option(&cmd, "count", 'c').map(|v| atoi(&v)),
             as_lookup: find_option(&cmd, "aslookup", 'z').is_some(),
+            first_hop: find_option(&cmd, "first-ttl", 'f').map(|v| atoi(&v)),
         }
     }
 }
@@ -218,6 +221,14 @@ mod tests {
         assert_eq!((c.count, c.host.as_deref()), (Some(5), Some("example.org")));
         assert_eq!(CommandLine::parse("--count 3 -n h").count, Some(3));
         assert_eq!(CommandLine::parse("h").count, None);
+    }
+
+    #[test]
+    fn first_ttl_option() {
+        let c = CommandLine::parse("-f 3 example.org");
+        assert_eq!((c.first_hop, c.host.as_deref()), (Some(3), Some("example.org")));
+        assert_eq!(CommandLine::parse("--first-ttl 4 -n h").first_hop, Some(4));
+        assert_eq!(CommandLine::parse("h").first_hop, None);
     }
 
     #[test]

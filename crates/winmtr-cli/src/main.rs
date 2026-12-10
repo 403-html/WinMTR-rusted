@@ -22,6 +22,7 @@ const USAGE: &str = concat!(
     "     --ipv4, -4. Trace over IPv4 only.\n",
     "     --ipv6, -6. Trace over IPv6 only.\n",
     "     --aslookup, -z. Show AS numbers (asks Team Cymru's DNS service).\n",
+    "     --first-ttl, -f VALUE. Start at this hop (default 1).\n",
     "     --help, -h. Print this help.\n\n",
     "Settings saved by WinMTR.exe are not used, so results do not depend on them.\n",
     "Exit codes: 0 report printed, 1 host could not be traced, 2 bad usage.\n",
