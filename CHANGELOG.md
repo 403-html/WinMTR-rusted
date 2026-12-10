@@ -6,6 +6,11 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Changed
+- The window title is just "WinMTR-rusted"; the version is in the status bar.
+- The status bar and report footer read "WinMTR-rusted vX.Y.Z - Rust port of WinMTR v0.92";
+  the license and credits stay in About.
+
 ## [1.2.1] - 2026-12-10
 
 Ctrl+A in the host box.

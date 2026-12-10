@@ -24,7 +24,7 @@ use winmtr_windows::registry::{RegistryStore, UPSTREAM_ROOT};
 use winmtr_windows::resolver::SystemResolver;
 
 /// Window caption (upstream: "WinMTR v0.92 64 bit by Appnor MSP - www.winmtr.net").
-pub const CAPTION: &str = concat!("WinMTR-rusted v", env!("CARGO_PKG_VERSION"), " - Rust port of WinMTR");
+pub const CAPTION: &str = "WinMTR-rusted";
 
 fn fatal(message: &str) -> i32 {
     let _ = w::HWND::NULL.MessageBox(message, "WinMTR", co::MB::ICONERROR);
@@ -64,4 +64,12 @@ pub fn run_main(cmd: &CommandLine) -> i32 {
 /// Shows the command-line help dialog (upstream `WinMTRHelp`).
 pub fn run_help() -> i32 {
     about::show_help_standalone()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn caption_is_the_name_alone() {
+        assert_eq!(super::CAPTION, "WinMTR-rusted");
+    }
 }
