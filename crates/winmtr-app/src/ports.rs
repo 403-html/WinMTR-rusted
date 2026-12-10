@@ -17,6 +17,11 @@ pub trait Prober: Send + Sync {
     /// Sends `payload_size` bytes of `0x20` with the don't-fragment flag and waits
     /// at most `timeout` for an answer.
     fn probe(&self, target: IpAddr, ttl: Ttl, payload_size: u16, timeout: Duration) -> ProbeOutcome;
+
+    /// Whether this computer can send probes to `target` at all.
+    fn can_probe(&self, _target: IpAddr) -> bool {
+        true
+    }
 }
 
 /// Name resolution, IPv4 and IPv6.

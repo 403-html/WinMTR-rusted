@@ -6,6 +6,23 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Fixed
+- A probe that fails at once (no network, ping blocked) no longer makes that hop
+  send probes in a busy loop; every hop keeps one probe per interval.
+- With an interval above 5 seconds, hops that never answer are no longer probed
+  every 5 seconds.
+- Round-trip times can no longer be larger than the time the request took
+  ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/) and [2](https://sourceforge.net/p/winmtr/bugs/2/), negative times).
+- Best no longer stays 0 when the first probe to a hop was lost.
+- When Windows refuses to send pings, rows say "Ping blocked on this computer
+  (access denied)." instead of showing no response ([WinMTR bug 4](https://sourceforge.net/p/winmtr/bugs/4/)). Other errors
+  Windows reports for a failed ping, such as having no route, label the hop too.
+- An IPv6 host on a computer without IPv6 gives a clear message instead of an
+  empty trace.
+
+### Changed
+- Pings no longer allocate memory per request.
+
 ## [1.1.0] - 2026-12-09
 
 First features beyond WinMTR v0.92, all requested for WinMTR over the years.

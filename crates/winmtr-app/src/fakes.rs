@@ -14,6 +14,7 @@ use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TxtLookup};
 #[derive(Debug, Clone, Default)]
 pub struct FakeNetwork {
     by_ttl: HashMap<u8, ProbeOutcome>,
+    no_ipv6: bool,
 }
 
 impl FakeNetwork {
@@ -26,7 +27,14 @@ impl FakeNetwork {
                 by_ttl.insert(ttl.get(), ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_ms: *rtt_ms });
             }
         }
-        Self { by_ttl }
+        Self { by_ttl, no_ipv6: false }
+    }
+
+    /// A computer without an IPv6 stack.
+    #[must_use]
+    pub fn without_ipv6(mut self) -> Self {
+        self.no_ipv6 = true;
+        self
     }
 
     #[must_use]
@@ -41,6 +49,9 @@ impl Prober for FakeNetwork {
         // Yield so that tight loops in tests do not starve other threads.
         std::thread::sleep(Duration::from_millis(1));
         self.by_ttl.get(&ttl.get()).copied().unwrap_or(ProbeOutcome::NoReply)
+    }
+    fn can_probe(&self, target: IpAddr) -> bool {
+        !(self.no_ipv6 && target.is_ipv6())
     }
 }
 

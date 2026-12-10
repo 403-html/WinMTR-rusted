@@ -11,12 +11,12 @@ screen in the running app.
 |---|---|---|
 | ICMP echo via `IcmpSendEcho`, no admin rights | `winmtr-windows::icmp` | Unit (loopback), Live |
 | One worker per TTL 1..30, DF flag, payload of spaces, 5 s timeout | `winmtr-app::session`, `icmp` | Unit |
-| Sleep `interval - rtt` after an answer, none after a timeout | `session::Worker` | Unit |
+| Sleep `interval - rtt` after an answer; after no answer, sleep what is left of the interval (upstream: none, see below) | `session::Worker` | Unit |
 | `IP_SUCCESS` / `IP_TTL_EXPIRED_TRANSIT` count as replies; 18 error texts | `icmp_status`, `outcome` | Unit |
 | Visible hops: stop at target, else trim trailing repeats | `table::visible_hops` | Unit (incl. quirk at TTL 30) |
 | Workers beyond the last visible hop stop | `session` | Unit |
 | Reverse DNS per new hop address; off with "Resolve names" / `-n` | `session::Aggregator`, `resolver` | Unit, Live |
-| Loss %, avg as integers; best/worst/last; `best` quirk | `hop::HopStats` | Unit |
+| Loss %, avg as integers; best/worst/last (`best` quirk fixed, see below) | `hop::HopStats` | Unit |
 | IPv4 (IPv6 added in 1.1.0, see below) | resolver, prober | Unit + Live |
 
 ## Main window (`IDD_WINMTR_DIALOG`)
@@ -65,6 +65,29 @@ See also `docs/PORTING_PLAN.md` §3.
 - Upstream wrote default values and `Version`/`License`/`HomePage` into the registry on
   every start; the port writes settings only when they change.
 - Appnor ads, links and status-bar link pane removed; decorative group boxes omitted.
+
+## Bug fixes after 1.1.0
+
+Upstream behaviors that were reproduced in 1.0.0 and are now fixed. Probing
+cadence is unchanged: one probe per hop per interval, none skipped.
+- **Busy loop when a probe fails at once.** Upstream sent the next probe right
+  away after any probe without a reply, assuming it had waited the 5 s timeout.
+  A request that fails immediately (no network, ping blocked) made it probe in
+  a tight loop and inflate Sent. It now waits out the rest of the interval.
+- **Silent hops probed faster than the interval.** With an interval above 5 s,
+  hops that never answered were probed every 5 s. Same fix.
+- **Implausible round-trip times** ([WinMTR bug 1](https://sourceforge.net/p/winmtr/bugs/1/),
+  [2](https://sourceforge.net/p/winmtr/bugs/2/): negative times). A reported
+  RTT is capped at the time the request measurably took (monotonic clock).
+  Counters saturate instead of wrapping.
+- **Best stuck at 0** when the first probe to a hop was lost. The first answer seeds it.
+- **Ping refused by the computer** ([WinMTR bug 4](https://sourceforge.net/p/winmtr/bugs/4/),
+  "Unable to get raw socket!"). The port never needed raw sockets or admin
+  rights. When the system refuses an echo request (access denied) the row now says
+  "Ping blocked on this computer (access denied).", and ICMP statuses returned with a
+  failed call (e.g. "General failure.") label the hop, instead of empty rows.
+- **IPv6 target without an IPv6 stack** showed 30 empty rows; it is now refused
+  with "IPv6 is not available on this computer.".
 
 ## Beyond parity
 

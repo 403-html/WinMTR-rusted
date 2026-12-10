@@ -19,18 +19,18 @@ pub struct HopStats {
 impl HopStats {
     /// A probe was transmitted (upstream `AddXmit`).
     pub fn record_sent(&mut self) {
-        self.sent += 1;
+        self.sent = self.sent.saturating_add(1);
     }
 
     /// A probe was answered with `rtt_ms` (upstream `SetLast`, `SetBest`, `AddReturned`).
     pub fn record_reply(&mut self, rtt_ms: u32) {
         self.last_ms = rtt_ms;
-        self.total_ms += u64::from(rtt_ms);
-        if self.best_ms > rtt_ms || self.sent == 1 {
+        self.total_ms = self.total_ms.saturating_add(u64::from(rtt_ms));
+        if self.received == 0 || rtt_ms < self.best_ms {
             self.best_ms = rtt_ms;
         }
         self.worst_ms = self.worst_ms.max(rtt_ms);
-        self.received += 1;
+        self.received = self.received.saturating_add(1);
     }
 
     pub fn sent(&self) -> u32 {
@@ -174,12 +174,31 @@ mod tests {
     }
 
     #[test]
-    fn upstream_quirk_best_is_only_seeded_by_the_very_first_probe() {
-        // SetBest lowers best only if best > rtt, or when xmit == 1.
-        // If the first probe is lost, best stays 0 forever.
-        let s = stats_after(&[None, Some(40), Some(50)]);
-        assert_eq!(s.best_ms(), 0);
+    fn best_is_seeded_by_the_first_answer_even_after_early_loss() {
+        let s = stats_after(&[None, Some(40), Some(50), Some(30)]);
+        assert_eq!(s.best_ms(), 30);
         assert_eq!(s.worst_ms(), 50);
+        assert_eq!(stats_after(&[None, None, Some(40)]).best_ms(), 40);
+    }
+
+    #[test]
+    fn best_of_zero_ms_is_kept() {
+        assert_eq!(stats_after(&[Some(0), Some(3)]).best_ms(), 0);
+    }
+
+    #[test]
+    fn hop_with_no_answer_has_best_zero() {
+        assert_eq!(stats_after(&[None, None]).best_ms(), 0);
+    }
+
+    #[test]
+    fn counters_saturate_instead_of_wrapping() {
+        let mut s = HopStats { sent: u32::MAX, received: u32::MAX - 1, ..HopStats::default() };
+        s.record_sent();
+        s.record_reply(5);
+        s.record_reply(5);
+        assert_eq!((s.sent(), s.received()), (u32::MAX, u32::MAX));
+        assert_eq!(s.loss_percent(), 0);
     }
 
     #[test]

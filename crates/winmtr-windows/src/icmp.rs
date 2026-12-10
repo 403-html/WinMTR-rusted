@@ -4,9 +4,9 @@
 #![allow(unsafe_code)] // FFI boundary; every block documents its invariants.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{GetLastError, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     ICMP_ECHO_REPLY, ICMPV6_ECHO_REPLY_LH, IP_OPTION_INFORMATION, Icmp6CreateFile, Icmp6SendEcho2,
     IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho,
@@ -14,10 +14,10 @@ use windows::Win32::NetworkManagement::IpHelper::{
 
 use winmtr_app::ports::Prober;
 use winmtr_domain::options::MAX_PING_SIZE;
-use winmtr_domain::outcome::ProbeOutcome;
+use winmtr_domain::outcome::{ProbeOutcome, bounded_rtt_ms};
 use winmtr_domain::table::Ttl;
 
-use crate::icmp_status::{StatusKind, classify};
+use crate::icmp_status::{StatusKind, classify, classify_failure};
 use crate::sockaddr;
 
 /// Upstream `IPFLAG_DONT_FRAGMENT`.
@@ -26,6 +26,10 @@ const DONT_FRAGMENT: u8 = 0x02;
 /// datagram (plus, for ICMPv6, the 8-byte header and an `IO_STATUS_BLOCK`).
 const REPLY_BUFFER: usize =
     size_of::<ICMP_ECHO_REPLY>() + size_of::<ICMPV6_ECHO_REPLY_LH>() + MAX_PING_SIZE as usize + 128;
+/// Reply storage in u64 words, which keeps the reply header aligned.
+const REPLY_WORDS: usize = REPLY_BUFFER.div_ceil(8);
+/// The payload upstream sends: spaces. Requests borrow a prefix of it.
+static PAYLOAD: [u8; MAX_PING_SIZE as usize] = [b' '; MAX_PING_SIZE as usize];
 
 /// Open ICMP and ICMPv6 handles shared by all TTL workers, as upstream.
 #[derive(Debug)]
@@ -61,7 +65,8 @@ impl IcmpProber {
         options: &IP_OPTION_INFORMATION,
         timeout_ms: u32,
     ) -> ProbeOutcome {
-        let mut reply = reply_buffer();
+        let mut reply = [0_u64; REPLY_WORDS];
+        let started = Instant::now();
         // SAFETY: request/reply buffers outlive the call and their sizes are passed
         // exactly; `options` is borrowed for the duration of the call.
         let count = unsafe {
@@ -72,19 +77,20 @@ impl IcmpProber {
                 u16::try_from(request.len()).unwrap_or(MAX_PING_SIZE),
                 Some(std::ptr::from_ref(options)),
                 reply.as_mut_ptr().cast(),
-                u32::try_from(reply.len() * 8).unwrap_or(u32::MAX),
+                u32::try_from(size_of_val(&reply)).unwrap_or(u32::MAX),
                 timeout_ms,
             )
         };
+        let elapsed = started.elapsed();
         if count == 0 {
-            return ProbeOutcome::NoReply;
+            return no_reply();
         }
         // SAFETY: on success the buffer starts with an ICMP_ECHO_REPLY; it is aligned (u64 storage).
         let echo = unsafe { &*reply.as_ptr().cast::<ICMP_ECHO_REPLY>() };
         match classify(echo.Status) {
             StatusKind::Answer => ProbeOutcome::Reply {
                 from: IpAddr::V4(Ipv4Addr::from(echo.Address.to_ne_bytes())),
-                rtt_ms: echo.RoundTripTime,
+                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
             },
             StatusKind::Error(err) => ProbeOutcome::Error(err),
         }
@@ -102,7 +108,8 @@ impl IcmpProber {
         };
         let source = sockaddr::v6(Ipv6Addr::UNSPECIFIED);
         let destination = sockaddr::v6(target);
-        let mut reply = reply_buffer();
+        let mut reply = [0_u64; REPLY_WORDS];
+        let started = Instant::now();
         // SAFETY: synchronous call (no event, no APC); every buffer outlives it
         // and its size is passed exactly; the sockaddrs and options live on the stack.
         let count = unsafe {
@@ -117,12 +124,13 @@ impl IcmpProber {
                 u16::try_from(request.len()).unwrap_or(MAX_PING_SIZE),
                 Some(std::ptr::from_ref(options)),
                 reply.as_mut_ptr().cast(),
-                u32::try_from(reply.len() * 8).unwrap_or(u32::MAX),
+                u32::try_from(size_of_val(&reply)).unwrap_or(u32::MAX),
                 timeout_ms,
             )
         };
+        let elapsed = started.elapsed();
         if count == 0 {
-            return ProbeOutcome::NoReply;
+            return no_reply();
         }
         // SAFETY: on success the buffer starts with an ICMPV6_ECHO_REPLY; it is aligned (u64 storage).
         let echo = unsafe { &*reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>() };
@@ -131,16 +139,18 @@ impl IcmpProber {
         match classify(echo.Status) {
             StatusKind::Answer => ProbeOutcome::Reply {
                 from: IpAddr::V6(sockaddr::ipv6_from_words(words)),
-                rtt_ms: echo.RoundTripTime,
+                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
             },
             StatusKind::Error(err) => ProbeOutcome::Error(err),
         }
     }
 }
 
-/// Reply storage; u64 elements keep the reply header suitably aligned.
-fn reply_buffer() -> Vec<u64> {
-    vec![0_u64; REPLY_BUFFER.div_ceil(8)]
+/// Why a call got no reply. Must run right after the call, on the same thread.
+fn no_reply() -> ProbeOutcome {
+    // SAFETY: no arguments; reads this thread's last-error value.
+    let code = unsafe { GetLastError() }.0;
+    classify_failure(code).map_or(ProbeOutcome::NoReply, ProbeOutcome::Error)
 }
 
 impl Drop for IcmpProber {
@@ -156,7 +166,7 @@ impl Drop for IcmpProber {
 
 impl Prober for IcmpProber {
     fn probe(&self, target: IpAddr, ttl: Ttl, payload_size: u16, timeout: Duration) -> ProbeOutcome {
-        let request = vec![b' '; usize::from(payload_size.min(MAX_PING_SIZE))];
+        let request = &PAYLOAD[..usize::from(payload_size.min(MAX_PING_SIZE))];
         let options = IP_OPTION_INFORMATION {
             Ttl: ttl.get(),
             Tos: 0,
@@ -167,9 +177,13 @@ impl Prober for IcmpProber {
         };
         let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
         match target {
-            IpAddr::V4(v4) => self.probe_v4(v4, &request, &options, timeout_ms),
-            IpAddr::V6(v6) => self.probe_v6(v6, &request, &options, timeout_ms),
+            IpAddr::V4(v4) => self.probe_v4(v4, request, &options, timeout_ms),
+            IpAddr::V6(v6) => self.probe_v6(v6, request, &options, timeout_ms),
         }
+    }
+
+    fn can_probe(&self, target: IpAddr) -> bool {
+        target.is_ipv4() || self.handle6.is_some()
     }
 }
 

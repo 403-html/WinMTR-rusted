@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winmtr_domain::asn::{AsInfo, is_public};
 use winmtr_domain::cycles::Cycles;
@@ -144,19 +144,18 @@ impl Worker {
             && self.cycles.is_none_or(|max| sent < max)
         {
             sent += 1;
+            let started = Instant::now();
             let outcome =
                 self.deps.prober.probe(self.target, self.ttl, self.options.ping_size(), ECHO_TIMEOUT);
             if tx.send(Update::Probe(self.ttl, outcome)).is_err() {
                 break;
             }
-            // Upstream waits only when something came back; a silent probe has
-            // already waited for the full echo timeout.
-            let rtt = match outcome {
+            // One probe per interval: wait out what the probe did not use.
+            let used = match outcome {
                 ProbeOutcome::Reply { rtt_ms, .. } => Duration::from_millis(rtt_ms.into()),
-                ProbeOutcome::Error(_) => Duration::ZERO,
-                ProbeOutcome::NoReply => continue,
+                ProbeOutcome::Error(_) | ProbeOutcome::NoReply => started.elapsed(),
             };
-            if let Some(wait) = interval.checked_sub(rtt).filter(|w| !w.is_zero()) {
+            if let Some(wait) = interval.checked_sub(used).filter(|w| !w.is_zero()) {
                 self.deps.sleeper.sleep(wait);
             }
         }
@@ -235,7 +234,6 @@ impl Aggregator {
 mod tests {
     use super::*;
     use crate::fakes::{FakeNetwork, FakeResolver, FakeTxt, NoSleep};
-    use std::time::Instant;
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
@@ -423,5 +421,65 @@ mod tests {
         s.stop();
         wait_until("finish", || s.is_finished());
         assert!(recorder.0.lock().unwrap().iter().all(|d| *d == Duration::from_millis(700)));
+    }
+
+    /// Records sleeps; the session under test uses a fixed one-hop route.
+    #[derive(Default)]
+    struct SleepLog(std::sync::Mutex<Vec<Duration>>);
+    impl Sleeper for SleepLog {
+        fn sleep(&self, d: Duration) {
+            self.0.lock().unwrap().push(d);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn sleeps_after(outcome: ProbeOutcome, interval_secs: f64) -> Vec<Duration> {
+        let log = Arc::new(SleepLog::default());
+        let d = SessionDeps {
+            prober: Arc::new(FakeNetwork::default().with(1, outcome)),
+            resolver: Arc::new(FakeResolver::default()),
+            sleeper: log.clone(),
+            txt: Arc::new(FakeTxt::default()),
+        };
+        let options = Options::new(interval_secs, 64, 128, false).unwrap();
+        TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(3)).unwrap(), d).wait();
+        log.0.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_probe_that_fails_at_once_still_waits_for_the_interval() {
+        let sleeps = sleeps_after(ProbeOutcome::NoReply, 1.0);
+        assert!(sleeps.len() >= 3, "{sleeps:?}");
+        assert!(sleeps.iter().all(|d| *d > Duration::from_millis(900)), "{sleeps:?}");
+    }
+
+    #[test]
+    fn an_icmp_error_waits_for_the_rest_of_the_interval() {
+        use winmtr_domain::outcome::IcmpError;
+        let sleeps = sleeps_after(ProbeOutcome::Error(IcmpError::PingBlocked), 1.0);
+        assert!(sleeps.len() >= 3, "{sleeps:?}");
+        assert!(sleeps.iter().all(|d| *d > Duration::from_millis(900) && *d <= Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_probe_that_used_the_whole_interval_does_not_wait() {
+        struct Slow;
+        impl Prober for Slow {
+            fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
+                std::thread::sleep(Duration::from_millis(30));
+                ProbeOutcome::NoReply
+            }
+        }
+        let log = Arc::new(SleepLog::default());
+        let d = SessionDeps {
+            prober: Arc::new(Slow),
+            resolver: Arc::new(FakeResolver::default()),
+            sleeper: log.clone(),
+            txt: Arc::new(FakeTxt::default()),
+        };
+        // 20 ms interval, 30 ms probes: like a 5 s timeout with a 1 s interval.
+        let options = Options::new(0.02, 64, 128, false).unwrap();
+        TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(2)).unwrap(), d).wait();
+        assert_eq!(*log.0.lock().unwrap(), Vec::<Duration>::new());
     }
 }

@@ -2,6 +2,7 @@
 //! The result of a single probe, as seen by the domain.
 
 use std::net::IpAddr;
+use std::time::Duration;
 
 /// ICMP failure reasons that upstream turns into a hop label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub enum IcmpError {
     OptionTooBig,
     BadDestination,
     GeneralFailure,
+    /// The system refused to send the echo request.
+    PingBlocked,
 }
 
 impl IcmpError {
@@ -50,8 +53,15 @@ impl IcmpError {
             Self::OptionTooBig => "An IP option was too big.",
             Self::BadDestination => "Bad destination.",
             Self::GeneralFailure => "General failure.",
+            Self::PingBlocked => "Ping blocked on this computer (access denied).",
         }
     }
+}
+
+/// `reported_ms` capped at `elapsed` (rounded up): a reply cannot outlast the call.
+pub fn bounded_rtt_ms(reported_ms: u32, elapsed: Duration) -> u32 {
+    let ceiling = u32::try_from(elapsed.as_micros().div_ceil(1000)).unwrap_or(u32::MAX);
+    reported_ms.min(ceiling)
 }
 
 /// What happened to one probe.
@@ -68,6 +78,25 @@ pub enum ProbeOutcome {
 #[cfg(test)]
 mod tests {
     use super::IcmpError::*;
+    use super::bounded_rtt_ms;
+    use std::time::Duration;
+
+    #[test]
+    fn plausible_rtt_is_kept() {
+        assert_eq!(bounded_rtt_ms(12, Duration::from_millis(13)), 12);
+        assert_eq!(bounded_rtt_ms(0, Duration::from_micros(80)), 0);
+    }
+
+    #[test]
+    fn rtt_is_capped_at_the_measured_call_time_rounded_up() {
+        assert_eq!(bounded_rtt_ms(u32::MAX - 2317, Duration::from_micros(10_200)), 11);
+        assert_eq!(bounded_rtt_ms(50, Duration::from_millis(5)), 5);
+    }
+
+    #[test]
+    fn local_refusal_has_its_own_text() {
+        assert_eq!(PingBlocked.message(), "Ping blocked on this computer (access denied).");
+    }
 
     #[test]
     fn messages_match_upstream_text() {

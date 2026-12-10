@@ -121,7 +121,13 @@ impl MainPresenter {
             self.status_override = Some(format!("Resolving host {host}..."));
             self.render();
         }
-        let resolved = resolve_target(self.deps.session.resolver.as_ref(), host, self.options.ip_version());
+        let session = &self.deps.session;
+        let resolved = resolve_target(
+            session.resolver.as_ref(),
+            session.prober.as_ref(),
+            host,
+            self.options.ip_version(),
+        );
         if self.status_override.take().is_some() {
             self.render();
         }

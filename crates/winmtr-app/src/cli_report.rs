@@ -32,7 +32,12 @@ pub fn run_report(
     deps: SessionDeps,
     on_start: impl FnOnce(IpAddr),
 ) -> Result<String, TargetError> {
-    let target = resolve_target(deps.resolver.as_ref(), &request.host, request.options.ip_version())?;
+    let target = resolve_target(
+        deps.resolver.as_ref(),
+        deps.prober.as_ref(),
+        &request.host,
+        request.options.ip_version(),
+    )?;
     on_start(target);
     let table = TraceSession::start_cycles(target, request.options, request.cycles, deps).wait();
     let rows: Vec<ReportRow> = table.visible().iter().map(ReportRow::from_hop).collect();
