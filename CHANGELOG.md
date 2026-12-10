@@ -6,6 +6,9 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Fixed
+- Best no longer stays 0 when the first probe to a hop was lost.
+
 ## [1.1.0] - 2026-12-09
 
 First features beyond WinMTR v0.92, all requested for WinMTR over the years.

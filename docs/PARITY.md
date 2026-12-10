@@ -16,7 +16,7 @@ screen in the running app.
 | Visible hops: stop at target, else trim trailing repeats | `table::visible_hops` | Unit (incl. quirk at TTL 30) |
 | Workers beyond the last visible hop stop | `session` | Unit |
 | Reverse DNS per new hop address; off with "Resolve names" / `-n` | `session::Aggregator`, `resolver` | Unit, Live |
-| Loss %, avg as integers; best/worst/last; `best` quirk | `hop::HopStats` | Unit |
+| Loss %, avg as integers; best/worst/last (`best` quirk fixed, see below) | `hop::HopStats` | Unit |
 | IPv4 (IPv6 added in 1.1.0, see below) | resolver, prober | Unit + Live |
 
 ## Main window (`IDD_WINMTR_DIALOG`)
@@ -65,6 +65,12 @@ See also `docs/PORTING_PLAN.md` §3.
 - Upstream wrote default values and `Version`/`License`/`HomePage` into the registry on
   every start; the port writes settings only when they change.
 - Appnor ads, links and status-bar link pane removed; decorative group boxes omitted.
+
+## Bug fixes after 1.1.0
+
+Upstream behaviors that were reproduced in 1.0.0 and are now fixed. Probing
+cadence is unchanged: one probe per hop per interval, none skipped.
+- **Best stuck at 0** when the first probe to a hop was lost. The first answer seeds it.
 
 ## Beyond parity
 
