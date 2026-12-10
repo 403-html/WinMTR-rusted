@@ -167,7 +167,8 @@ Milestone 1 is behavior-for-behavior. Known upstream quirks are preserved and
 listed here, to be revisited after parity:
 - `best` stayed 0 if the first probes to a hop were lost (it was only seeded when
   `xmit == 1`). **Fixed after 1.1.0**: the first answer seeds it.
-- Integer-only averages/loss; HTML output is not escaped.
+- Integer-only averages/loss.
+- HTML output was not escaped. **Fixed after 1.1.0**: host names are escaped.
 - Text export written in C text mode turns `\r\n` into `\r\r\n` on disk — **we do
   not reproduce this**; files get clean CRLF.
 - Option values are validated (upstream accepted anything, and a ping size
