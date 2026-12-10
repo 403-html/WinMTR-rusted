@@ -26,6 +26,10 @@ const DONT_FRAGMENT: u8 = 0x02;
 /// datagram (plus, for ICMPv6, the 8-byte header and an `IO_STATUS_BLOCK`).
 const REPLY_BUFFER: usize =
     size_of::<ICMP_ECHO_REPLY>() + size_of::<ICMPV6_ECHO_REPLY_LH>() + MAX_PING_SIZE as usize + 128;
+/// Reply storage in u64 words, which keeps the reply header aligned.
+const REPLY_WORDS: usize = REPLY_BUFFER.div_ceil(8);
+/// The payload upstream sends: spaces. Requests borrow a prefix of it.
+static PAYLOAD: [u8; MAX_PING_SIZE as usize] = [b' '; MAX_PING_SIZE as usize];
 
 /// Open ICMP and ICMPv6 handles shared by all TTL workers, as upstream.
 #[derive(Debug)]
@@ -61,7 +65,7 @@ impl IcmpProber {
         options: &IP_OPTION_INFORMATION,
         timeout_ms: u32,
     ) -> ProbeOutcome {
-        let mut reply = reply_buffer();
+        let mut reply = [0_u64; REPLY_WORDS];
         let started = Instant::now();
         // SAFETY: request/reply buffers outlive the call and their sizes are passed
         // exactly; `options` is borrowed for the duration of the call.
@@ -73,7 +77,7 @@ impl IcmpProber {
                 u16::try_from(request.len()).unwrap_or(MAX_PING_SIZE),
                 Some(std::ptr::from_ref(options)),
                 reply.as_mut_ptr().cast(),
-                u32::try_from(reply.len() * 8).unwrap_or(u32::MAX),
+                u32::try_from(size_of_val(&reply)).unwrap_or(u32::MAX),
                 timeout_ms,
             )
         };
@@ -104,7 +108,7 @@ impl IcmpProber {
         };
         let source = sockaddr::v6(Ipv6Addr::UNSPECIFIED);
         let destination = sockaddr::v6(target);
-        let mut reply = reply_buffer();
+        let mut reply = [0_u64; REPLY_WORDS];
         let started = Instant::now();
         // SAFETY: synchronous call (no event, no APC); every buffer outlives it
         // and its size is passed exactly; the sockaddrs and options live on the stack.
@@ -120,7 +124,7 @@ impl IcmpProber {
                 u16::try_from(request.len()).unwrap_or(MAX_PING_SIZE),
                 Some(std::ptr::from_ref(options)),
                 reply.as_mut_ptr().cast(),
-                u32::try_from(reply.len() * 8).unwrap_or(u32::MAX),
+                u32::try_from(size_of_val(&reply)).unwrap_or(u32::MAX),
                 timeout_ms,
             )
         };
@@ -140,11 +144,6 @@ impl IcmpProber {
             StatusKind::Error(err) => ProbeOutcome::Error(err),
         }
     }
-}
-
-/// Reply storage; u64 elements keep the reply header suitably aligned.
-fn reply_buffer() -> Vec<u64> {
-    vec![0_u64; REPLY_BUFFER.div_ceil(8)]
 }
 
 /// Why a call got no reply. Must run right after the call, on the same thread.
@@ -167,7 +166,7 @@ impl Drop for IcmpProber {
 
 impl Prober for IcmpProber {
     fn probe(&self, target: IpAddr, ttl: Ttl, payload_size: u16, timeout: Duration) -> ProbeOutcome {
-        let request = vec![b' '; usize::from(payload_size.min(MAX_PING_SIZE))];
+        let request = &PAYLOAD[..usize::from(payload_size.min(MAX_PING_SIZE))];
         let options = IP_OPTION_INFORMATION {
             Ttl: ttl.get(),
             Tos: 0,
@@ -178,8 +177,8 @@ impl Prober for IcmpProber {
         };
         let timeout_ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
         match target {
-            IpAddr::V4(v4) => self.probe_v4(v4, &request, &options, timeout_ms),
-            IpAddr::V6(v6) => self.probe_v6(v6, &request, &options, timeout_ms),
+            IpAddr::V4(v4) => self.probe_v4(v4, request, &options, timeout_ms),
+            IpAddr::V6(v6) => self.probe_v6(v6, request, &options, timeout_ms),
         }
     }
 

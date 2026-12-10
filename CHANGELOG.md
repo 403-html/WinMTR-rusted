@@ -20,6 +20,9 @@ and are independent of upstream WinMTR's version numbers; see
 - An IPv6 host on a computer without IPv6 gives a clear message instead of an
   empty trace.
 
+### Changed
+- Pings no longer allocate memory per request.
+
 ## [1.1.0] - 2026-12-09
 
 First features beyond WinMTR v0.92, all requested for WinMTR over the years.
