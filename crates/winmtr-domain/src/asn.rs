@@ -12,6 +12,11 @@
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::untrusted;
+
+/// Longest owner kept; registry descriptions are far shorter.
+pub const MAX_OWNER_CHARS: usize = 128;
+
 /// The network a hop belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsInfo {
@@ -113,7 +118,8 @@ pub fn parse_owner(txt: &str) -> Option<String> {
     if fields.len() < 5 {
         return None;
     }
-    fields.last().filter(|s| !s.is_empty()).map(|s| (*s).to_owned())
+    let owner = untrusted::clean(fields.last()?, MAX_OWNER_CHARS);
+    (!owner.is_empty()).then_some(owner)
 }
 
 #[cfg(test)]
@@ -177,6 +183,16 @@ mod tests {
         );
         assert_eq!(parse_owner("13335 | US | arin | 2010-07-14 | "), None);
         assert_eq!(parse_owner("13335"), None);
+    }
+
+    #[test]
+    fn owner_answer_loses_control_and_bidi_characters_and_is_cut() {
+        assert_eq!(
+            parse_owner("1 | US | arin | 2010-07-14 | EVIL\r\nAS2 GOOD\u{1b}[31m\u{2066}").as_deref(),
+            Some("EVILAS2 GOOD[31m")
+        );
+        let long = format!("1 | US | arin | 2010-07-14 | {}", "x".repeat(500));
+        assert_eq!(parse_owner(&long).map(|o| o.len()), Some(MAX_OWNER_CHARS));
     }
 
     #[test]

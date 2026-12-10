@@ -4,6 +4,10 @@
 use std::net::IpAddr;
 
 use crate::asn::AsInfo;
+use crate::untrusted;
+
+/// The longest DNS name, in characters.
+const MAX_LABEL_CHARS: usize = 253;
 
 /// Round-trip statistics for one hop, in whole milliseconds as upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,7 +100,7 @@ impl Hop {
 
     /// Sets the label: a resolved host name or an ICMP error text (upstream `SetName`).
     pub fn set_label(&mut self, label: impl Into<String>) {
-        self.label = Some(label.into());
+        self.label = Some(untrusted::clean(&label.into(), MAX_LABEL_CHARS));
     }
 
     /// The network the hop's address belongs to (AS lookup, not in upstream).
@@ -232,6 +236,20 @@ mod tests {
         assert_eq!(h.display_name(), "AS13335 1.1.1.1");
         h.set_label("one.one.one.one");
         assert_eq!(h.display_name(), "AS13335 one.one.one.one");
+    }
+
+    #[test]
+    fn label_from_the_network_loses_control_and_bidi_characters() {
+        let mut h = Hop::default();
+        h.set_label("evil\r\n|  fake row\u{1b}[2J\u{202e}moc.elgoog");
+        assert_eq!(h.display_name(), "evil|  fake row[2Jmoc.elgoog");
+    }
+
+    #[test]
+    fn label_is_cut_to_the_longest_dns_name() {
+        let mut h = Hop::default();
+        h.set_label("a".repeat(1000));
+        assert_eq!(h.display_name().len(), 253);
     }
 
     #[test]
