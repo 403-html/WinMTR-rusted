@@ -15,6 +15,7 @@ and are independent of upstream WinMTR's version numbers; see
 - Both exes load the DLLs they import from System32 only, so a DLL named
   `iphlpapi.dll` or `dnsapi.dll` placed next to them (for example in Downloads)
   is no longer run.
+- Both exes are built with Control Flow Guard.
 - Host names from reverse DNS and AS owners from TXT answers lose control and
   bidi characters and are cut to a sane length, so a hop's DNS can no longer
   forge report rows, send terminal escapes to the console or disguise a name.

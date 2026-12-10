@@ -1,4 +1,5 @@
 # Link the C runtime statically so WinMTR.exe runs on a clean Windows
 # without the Visual C++ redistributable, like upstream's single exe.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+# Control Flow Guard checks indirect calls, as Windows binaries usually do.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]

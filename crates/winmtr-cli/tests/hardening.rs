@@ -12,3 +12,9 @@ fn imported_dlls_are_loaded_from_system32_only() {
     let exe = pe::read(env!("CARGO_BIN_EXE_WinMTR-cli").as_ref());
     assert_eq!(exe.dependent_load_flags, pe::SEARCH_SYSTEM32, "{exe:?}");
 }
+
+#[test]
+fn control_flow_guard_is_on() {
+    let exe = pe::read(env!("CARGO_BIN_EXE_WinMTR-cli").as_ref());
+    assert_eq!(exe.dll_characteristics & pe::GUARD_CF, pe::GUARD_CF, "{exe:?}");
+}
