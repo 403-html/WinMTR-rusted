@@ -23,6 +23,7 @@ const MIN_SIZE: (i32, i32) = (600, 250);
 /// Dialog-manager ids so Enter starts and Esc exits, as in the upstream dialog.
 const IDOK: u16 = 1;
 const IDCANCEL: u16 = 2;
+const ID_SELECT_ALL: u16 = 100;
 
 /// A modal popup requested by the presenter, shown once the presenter call returns.
 enum Popup {
@@ -90,6 +91,12 @@ impl MainWindow {
                 | co::WS::MAXIMIZEBOX
                 | co::WS::SIZEBOX,
             process_dlg_msgs: true,
+            accel_table: w::HACCEL::CreateAcceleratorTable(&[w::ACCEL {
+                fVirt: co::ACCELF::VIRTKEY | co::ACCELF::CONTROL,
+                key: co::VK::CHAR_A,
+                cmd: ID_SELECT_ALL,
+            }])
+            .ok(),
             ..Default::default()
         });
         let _ =
@@ -179,6 +186,12 @@ impl MainWindow {
         let me = self.clone();
         v.wnd.on().wm_timer(TIMER_ID, move || {
             me.call(MainPresenter::tick);
+            Ok(())
+        });
+
+        let me = self.clone();
+        v.wnd.on().wm_command_acc_menu(ID_SELECT_ALL, move || {
+            me.call(|p| p.select_all());
             Ok(())
         });
 
@@ -359,6 +372,13 @@ impl MainView for View {
 
     fn set_host_text(&self, host: &str) {
         let _ = self.host.hwnd().SetWindowText(host);
+    }
+
+    #[allow(unsafe_code)] // CB_SETEDITSEL carries no pointers.
+    fn select_host_text(&self) {
+        let _ = unsafe {
+            self.host.hwnd().SendMessage(w::msg::CbSetEditSel { start_pos: Some(0), end_pos: None })
+        };
     }
 
     fn show_message(&self, message: &str) {

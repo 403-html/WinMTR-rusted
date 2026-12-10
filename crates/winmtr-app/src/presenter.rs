@@ -153,6 +153,13 @@ impl MainPresenter {
         }
     }
 
+    /// Ctrl+A. Edit controls in a combo box don't select all on their own.
+    pub fn select_all(&self) {
+        if self.state.controls().host_enabled {
+            self.deps.view.select_host_text();
+        }
+    }
+
     /// 100 ms timer.
     pub fn tick(&mut self) {
         self.ticks = self.ticks.wrapping_add(1);

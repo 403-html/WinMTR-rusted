@@ -439,3 +439,27 @@ fn start_at_hop_option_is_validated_and_saved() {
     assert_eq!(h.settings.options.borrow().map(|o| o.first_hop().get()), Some(4));
     assert_eq!(h.presenter.options_form().first_hop, "4");
 }
+
+#[test]
+fn single_hop_trace_keeps_updating() {
+    let mut h = harness();
+    h.presenter.start_stop("10.0.0.1", false);
+    h.tick_until("one row with a reply", |h| {
+        let m = h.view.last_model();
+        m.rows.len() == 1 && m.rows[0][4] != "0"
+    });
+    let first = h.view.last_model().rows[0][3].parse::<u32>().unwrap();
+    h.tick_until("more probes sent", |h| h.view.last_model().rows[0][3].parse::<u32>().unwrap() > first + 2);
+    h.stop();
+}
+
+#[test]
+fn ctrl_a_selects_the_host_text_only_while_it_can_be_edited() {
+    let mut h = harness();
+    h.presenter.select_all();
+    assert_eq!(*h.view.host_selections.borrow(), 1);
+    h.presenter.start_stop("dns.google", false);
+    h.presenter.select_all();
+    assert_eq!(*h.view.host_selections.borrow(), 1);
+    h.stop();
+}
