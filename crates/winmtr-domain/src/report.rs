@@ -80,7 +80,7 @@ impl ReportRenderer for TextReport {
     }
 }
 
-/// Minimal HTML table, CRLF line endings. Host names are not escaped, as upstream.
+/// Minimal HTML table, CRLF line endings.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HtmlReport;
 
@@ -97,12 +97,33 @@ impl ReportRenderer for HtmlReport {
             let _ = write!(
                 out,
                 "<tr><td>{}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td> <td>{:>4}</td></tr>\r\n",
-                r.host, r.loss_percent, r.sent, r.received, r.best_ms, r.avg_ms, r.worst_ms, r.last_ms
+                escape_html(&r.host),
+                r.loss_percent,
+                r.sent,
+                r.received,
+                r.best_ms,
+                r.avg_ms,
+                r.worst_ms,
+                r.last_ms
             );
         }
         out.push_str("</table></body></html>\r\n");
         out
     }
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -192,6 +213,19 @@ mod tests {
         r[0].host = "a".repeat(45);
         let out = TextReport::new("").render(&r);
         assert!(out.contains(&format!("|{} -    0 |", "a".repeat(45))));
+    }
+
+    #[test]
+    fn html_report_escapes_host_names() {
+        let mut r = rows();
+        r.truncate(1);
+        r[0].host = r#"<script>alert("x")</script> & co"#.into();
+        let out = HtmlReport.render(&r);
+        assert!(
+            out.contains("<tr><td>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; co</td>"),
+            "{out}"
+        );
+        assert!(!out.contains("<script>"));
     }
 
     #[test]

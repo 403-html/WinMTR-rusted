@@ -24,6 +24,8 @@ and are independent of upstream WinMTR's version numbers; see
   Windows reports for a failed ping, such as having no route, label the hop too.
 - An IPv6 host on a computer without IPv6 gives a clear message instead of an
   empty trace.
+- HTML export and Copy HTML escape host names, so a reverse-DNS name can no
+  longer inject markup into the page.
 
 ### Changed
 - Pings no longer allocate memory per request.

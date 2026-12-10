@@ -86,6 +86,8 @@ cadence is unchanged: one probe per hop per interval, none skipped.
   rights. When the system refuses an echo request (access denied) the row now says
   "Ping blocked on this computer (access denied).", and ICMP statuses returned with a
   failed call (e.g. "General failure.") label the hop, instead of empty rows.
+- **HTML report did not escape host names**, so a crafted reverse-DNS name could
+  inject markup into an exported page. They are escaped now.
 - **IPv6 target without an IPv6 stack** showed 30 empty rows; it is now refused
   with "IPv6 is not available on this computer.".
 
