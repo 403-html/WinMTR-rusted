@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "winmtr"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "winmtr-app",
  "winmtr-domain",
@@ -308,14 +308,14 @@ dependencies = [
 
 [[package]]
 name = "winmtr-app"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "winmtr-domain",
 ]
 
 [[package]]
 name = "winmtr-cli"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "winmtr-app",
  "winmtr-domain",
@@ -325,11 +325,11 @@ dependencies = [
 
 [[package]]
 name = "winmtr-domain"
-version = "1.2.1"
+version = "1.2.2"
 
 [[package]]
 name = "winmtr-windows"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "windows",
  "winmtr-app",
