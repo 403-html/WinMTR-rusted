@@ -79,16 +79,18 @@ impl TraceSession {
         let shared = Arc::new(Shared {
             tracing: AtomicBool::new(true),
             visible_hops: AtomicUsize::new(MAX_HOPS),
-            table: Mutex::new(HopTable::new(target)),
+            table: Mutex::new(HopTable::new(target).starting_at(options.first_hop())),
         });
         let (tx, rx) = mpsc::channel();
-        for ttl in Ttl::all() {
+        let ttls: Vec<Ttl> = Ttl::all().filter(|t| *t >= options.first_hop()).collect();
+        let workers = ttls.len();
+        for ttl in ttls {
             let worker =
                 Worker { ttl, target, options, cycles, shared: Arc::clone(&shared), deps: deps.clone() };
             let tx = tx.clone();
             std::thread::spawn(move || worker.run(&tx));
         }
-        let aggregator = Aggregator { shared: Arc::clone(&shared), deps, options, tx };
+        let aggregator = Aggregator { shared: Arc::clone(&shared), deps, options, tx, workers };
         let handle = std::thread::spawn(move || aggregator.run(&rx));
         Self { shared, aggregator: Some(handle) }
     }
@@ -169,11 +171,13 @@ struct Aggregator {
     deps: SessionDeps,
     options: Options,
     tx: mpsc::Sender<Update>,
+    /// Workers started, one per probed TTL.
+    workers: usize,
 }
 
 impl Aggregator {
     fn run(self, rx: &mpsc::Receiver<Update>) {
-        let mut workers = MAX_HOPS;
+        let mut workers = self.workers;
         let mut dns_pending = 0_usize;
         while workers > 0 || dns_pending > 0 {
             let Ok(update) = rx.recv() else { break };
@@ -344,6 +348,22 @@ mod tests {
             .wait();
         assert_eq!(t.hop(ttl(3)).display_name(), "8.8.8.8");
         assert_eq!(*txt.asked.lock().unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn first_hop_skips_earlier_ttls_entirely() {
+        let options = Options::default().with_first_hop(ttl(2));
+        let t = TraceSession::start_cycles(
+            TARGET,
+            options,
+            Cycles::from_arg(Some(2)).unwrap(),
+            deps(three_hop_route(), FakeResolver::default()),
+        )
+        .wait();
+        assert_eq!(t.hop(ttl(1)).stats().sent(), 0);
+        assert_eq!(t.visible().len(), 2);
+        assert!(t.visible().iter().all(|h| h.stats().sent() == 2), "{t:?}");
+        assert_eq!(t.visible()[1].address(), Some(TARGET));
     }
 
     #[test]

@@ -21,6 +21,7 @@ Options:\n\
      --ipv4, -4. Trace over IPv4 only.\n\
      --ipv6, -6. Trace over IPv6 only.\n\
      --aslookup, -z. Show AS numbers (asks Team Cymru).\n\
+     --first-ttl, -f VALUE. Start at this hop (default 1).\n\
      --help, -h. Print this help.";
 
 fn text_with_ok<P: GuiParent + Clone + 'static>(

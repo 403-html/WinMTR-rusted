@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! HKCU\Software\<root>\Config   PingSize, MaxLRU, UseDNS (DWORD), Interval (DWORD, ms)
+//!                               IPVersion, ASLookup, FirstTTL (DWORD, not upstream)
 //! HKCU\Software\<root>\LRU      NrLRU (DWORD), Host1..HostN (REG_SZ)
 //! ```
 
@@ -55,6 +56,8 @@ impl SettingsStore for RegistryStore {
         // Not an upstream value; absent or unknown means automatic.
         let ip_version = dword("IPVersion").and_then(IpVersion::from_stored).unwrap_or_default();
         let as_lookup = dword("ASLookup").is_some_and(|v| v != 0);
+        let first_hop =
+            dword("FirstTTL").and_then(|v| Options::parse_first_hop(v.into()).ok()).unwrap_or(d.first_hop());
         // Each field falls back to its default on its own when out of range.
         let pick = |o: Result<Options, _>| o.ok();
         let options = Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
@@ -63,7 +66,7 @@ impl SettingsStore for RegistryStore {
             let lru = pick(Options::from_stored(1000, 64, max_lru, true)).unwrap_or(d).max_lru();
             Options::from_stored(interval, size.into(), lru.into(), use_dns).unwrap_or(d)
         });
-        options.with_ip_version(ip_version).with_as_lookup(as_lookup)
+        options.with_ip_version(ip_version).with_as_lookup(as_lookup).with_first_hop(first_hop)
     }
 
     fn save_options(&self, options: &Options) -> Result<(), String> {
@@ -74,6 +77,7 @@ impl SettingsStore for RegistryStore {
         set("UseDNS", u32::from(options.resolve_names()))?;
         set("IPVersion", options.ip_version().stored())?;
         set("ASLookup", u32::from(options.as_lookup()))?;
+        set("FirstTTL", options.first_hop().get().into())?;
         set("Interval", options.interval_ms())
     }
 
@@ -163,6 +167,19 @@ mod tests {
         assert_eq!(key.get_value::<u32, _>("IPVersion").unwrap(), 6);
         key.set_value("IPVersion", &5_u32).unwrap();
         assert_eq!(root.store().load_options().ip_version(), IpVersion::Auto);
+    }
+
+    #[test]
+    fn first_hop_round_trips_and_out_of_range_means_1() {
+        use winmtr_domain::table::Ttl;
+        let root = TempRoot::new("firstttl");
+        let o = Options::default().with_first_hop(Ttl::new(3).unwrap());
+        root.store().save_options(&o).unwrap();
+        assert_eq!(root.store().load_options(), o);
+        let key = root.key("Config");
+        assert_eq!(key.get_value::<u32, _>("FirstTTL").unwrap(), 3);
+        key.set_value("FirstTTL", &31_u32).unwrap();
+        assert_eq!(root.store().load_options().first_hop(), Ttl::FIRST);
     }
 
     #[test]

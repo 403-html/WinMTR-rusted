@@ -6,6 +6,11 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Added
+- "Start at hop" ([WinMTR feature request 1](https://sourceforge.net/p/winmtr/feature-requests/1/)): Options field, saved as `FirstTTL`,
+  and `-f`/`--first-ttl` as in mtr, for both programs. Hops before it are not
+  probed or shown; the Nr column keeps the real hop numbers.
+
 ### Fixed
 - A probe that fails at once (no network, ping blocked) no longer makes that hop
   send probes in a busy loop; every hop keeps one probe per interval.

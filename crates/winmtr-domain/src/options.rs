@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::cmdline::CommandLine;
 use crate::ip_version::IpVersion;
+use crate::table::{MAX_TTL, Ttl};
 
 /// Largest payload upstream can send (its request buffer is 8192 bytes).
 pub const MAX_PING_SIZE: u16 = 8192;
@@ -20,6 +21,7 @@ pub struct Options {
     resolve_names: bool,
     ip_version: IpVersion,
     as_lookup: bool,
+    first_hop: Ttl,
 }
 
 /// Why a value was rejected.
@@ -28,6 +30,7 @@ pub enum OptionsError {
     Interval(f64),
     PingSize(i64),
     MaxLru(i64),
+    FirstHop(i64),
 }
 
 impl fmt::Display for OptionsError {
@@ -45,6 +48,7 @@ impl fmt::Display for OptionsError {
                 MAX_LRU_RANGE.start(),
                 MAX_LRU_RANGE.end()
             ),
+            Self::FirstHop(v) => write!(f, "Start at hop must be between 1 and {MAX_TTL} (got {v})."),
         }
     }
 }
@@ -62,6 +66,7 @@ impl Default for Options {
             resolve_names: true,
             ip_version: IpVersion::Auto,
             as_lookup: false,
+            first_hop: Ttl::FIRST,
         }
     }
 }
@@ -98,6 +103,7 @@ impl Options {
             resolve_names,
             ip_version: IpVersion::Auto,
             as_lookup: false,
+            first_hop: Ttl::FIRST,
         })
     }
 
@@ -150,6 +156,24 @@ impl Options {
         Self { as_lookup, ..self }
     }
 
+    /// The first TTL probed and shown (not in upstream; mtr's `--first-ttl`).
+    pub fn first_hop(&self) -> Ttl {
+        self.first_hop
+    }
+
+    #[must_use]
+    pub fn with_first_hop(self, first_hop: Ttl) -> Self {
+        Self { first_hop, ..self }
+    }
+
+    /// Validates a typed or stored first hop.
+    ///
+    /// # Errors
+    /// [`OptionsError::FirstHop`] outside `1..=30`.
+    pub fn parse_first_hop(value: i64) -> Result<Ttl, OptionsError> {
+        u8::try_from(value).ok().and_then(Ttl::new).ok_or(OptionsError::FirstHop(value))
+    }
+
     /// The same options tracing over `ip_version`.
     #[must_use]
     pub fn with_ip_version(self, ip_version: IpVersion) -> Self {
@@ -186,6 +210,9 @@ impl Options {
         }
         if cmd.as_lookup {
             o.as_lookup = true;
+        }
+        if let Some(first) = cmd.first_hop.and_then(|v| Self::parse_first_hop(v.into()).ok()) {
+            o.first_hop = first;
         }
         o
     }
@@ -255,6 +282,24 @@ mod tests {
         let stored = Options::default().with_ip_version(IpVersion::V4);
         assert_eq!(stored.with_overrides(&CommandLine::parse("-6 host")).ip_version(), IpVersion::V6);
         assert_eq!(stored.with_overrides(&CommandLine::parse("host")).ip_version(), IpVersion::V4);
+    }
+
+    #[test]
+    fn first_hop_defaults_to_1_and_accepts_1_through_30() {
+        assert_eq!(Options::default().first_hop(), Ttl::FIRST);
+        assert_eq!(Options::parse_first_hop(30).map(Ttl::get), Ok(30));
+        for bad in [0, -1, 31, 256] {
+            assert_eq!(Options::parse_first_hop(bad), Err(OptionsError::FirstHop(bad)));
+        }
+        assert_eq!(OptionsError::FirstHop(31).to_string(), "Start at hop must be between 1 and 30 (got 31).");
+    }
+
+    #[test]
+    fn command_line_first_hop_overrides_and_invalid_is_ignored() {
+        let stored = Options::default().with_first_hop(Ttl::new(2).unwrap());
+        assert_eq!(stored.with_overrides(&CommandLine::parse("-f 5 host")).first_hop().get(), 5);
+        assert_eq!(stored.with_overrides(&CommandLine::parse("-f 99 host")).first_hop().get(), 2);
+        assert_eq!(stored.with_overrides(&CommandLine::parse("host")).first_hop().get(), 2);
     }
 
     #[test]
