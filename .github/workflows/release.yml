@@ -127,6 +127,8 @@ jobs:
           sha256sum "${name}"* > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Release notes from CHANGELOG.md
+        env:
+          SIGNED: ${{ needs.sign.result == 'success' }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="$version" '
@@ -146,9 +148,13 @@ jobs:
           you need, use `WinMTR-64`. The standalone `.exe` files are the same builds.
 
           Based on [WinMTR v0.92](https://github.com/WinMTR/WinMTR-Official). GPL-2.0-only.
+          NOTES
+          if [ "$SIGNED" != "true" ]; then
+            cat >> notes.md <<'NOTES'
           The exes are not code-signed yet, so Windows SmartScreen may warn on first run:
           **More info → Run anyway**.
           NOTES
+          fi
           sed -i 's/^          //' notes.md
       - name: Publish
         env:
