@@ -12,8 +12,9 @@ on:
   push:
     tags: ["v*.*.*"]
 
+# Read-only by default: build steps run third-party build scripts.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -29,6 +30,8 @@ jobs:
             folder: WinMTR-ARM64
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Tag must match Cargo.toml version
         shell: bash
         run: |
@@ -93,11 +96,15 @@ jobs:
 
   publish:
     needs: [build, sign]
+    permissions:
+      contents: write
     # Publish signed builds when signing ran, unsigned ones when it was skipped.
     if: always() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - if: needs.sign.result == 'success'
         uses: actions/download-artifact@v8
         with:
