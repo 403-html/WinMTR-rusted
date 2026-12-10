@@ -6,6 +6,10 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
+Fixes for bugs WinMTR always had, and starting a trace at a later hop.
+
 ### Added
 - "Start at hop" ([WinMTR feature request 1](https://sourceforge.net/p/winmtr/feature-requests/1/)): Options field, saved as `FirstTTL`,
   and `-f`/`--first-ttl` as in mtr, for both programs. Hops before it are not
@@ -73,6 +77,7 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/403-html/WinMTR-rusted/releases/tag/v1.0.0
