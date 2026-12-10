@@ -529,4 +529,21 @@ mod tests {
         assert!(t.visible().iter().all(|h| h.stats().sent() == 500));
         assert!(resolver.0.load(Ordering::SeqCst) <= winmtr_domain::table::MAX_HOPS);
     }
+
+    #[test]
+    fn a_reply_slower_than_the_interval_is_reported_in_full() {
+        use winmtr_domain::report::ReportRow;
+        let net = FakeNetwork::route(&[([10, 0, 0, 1], 4_500), ([8, 8, 8, 8], 4_900)]);
+        let t = TraceSession::start_cycles(
+            TARGET,
+            Options::default(),
+            Cycles::from_arg(Some(3)).unwrap(),
+            deps(net, FakeResolver::default()),
+        )
+        .wait();
+        let rows: Vec<_> = t.visible().iter().map(ReportRow::from_hop).collect();
+        let summary: Vec<_> =
+            rows.iter().map(|r| (r.loss_percent, r.received, r.best_ms, r.worst_ms, r.last_ms)).collect();
+        assert_eq!(summary, [(0, 3, 4_500, 4_500, 4_500), (0, 3, 4_900, 4_900, 4_900)]);
+    }
 }
