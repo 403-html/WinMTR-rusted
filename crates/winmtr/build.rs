@@ -5,6 +5,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=WinMTR.ico");
     println!("cargo:rerun-if-changed=app.manifest");
+    // Load imported DLLs (iphlpapi, dnsapi, ...) from System32 only, never
+    // from the exe's folder, where anyone can drop a DLL of the same name.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     #[cfg(windows)]
     {
         let version = env!("CARGO_PKG_VERSION");
