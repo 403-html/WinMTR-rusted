@@ -182,6 +182,10 @@ impl Prober for IcmpProber {
             IpAddr::V6(v6) => self.probe_v6(v6, &request, &options, timeout_ms),
         }
     }
+
+    fn can_probe(&self, target: IpAddr) -> bool {
+        target.is_ipv4() || self.handle6.is_some()
+    }
 }
 
 #[cfg(test)]

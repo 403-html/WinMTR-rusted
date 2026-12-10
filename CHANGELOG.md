@@ -17,6 +17,8 @@ and are independent of upstream WinMTR's version numbers; see
 - When Windows refuses to send pings, rows say "Ping blocked on this computer
   (access denied)." instead of showing no response ([WinMTR bug 4](https://sourceforge.net/p/winmtr/bugs/4/)). Other errors
   Windows reports for a failed ping, such as having no route, label the hop too.
+- An IPv6 host on a computer without IPv6 gives a clear message instead of an
+  empty trace.
 
 ## [1.1.0] - 2026-12-09
 
