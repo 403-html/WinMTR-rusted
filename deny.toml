@@ -1,4 +1,8 @@
 # Dependency policy, see docs/adr/0002-license-gpl-2.0-only.md.
+[advisories]
+# RustSec: known vulnerabilities, unmaintained and yanked crates.
+yanked = "deny"
+
 [licenses]
 # Only licenses compatible with GPL-2.0-only. Dual-licensed crates are fine
 # when one alternative is listed here (e.g. "MIT OR Apache-2.0" is used under MIT).

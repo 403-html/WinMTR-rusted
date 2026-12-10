@@ -12,6 +12,11 @@
 use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::untrusted;
+
+/// Longest owner kept; registry descriptions are far shorter.
+pub const MAX_OWNER_CHARS: usize = 128;
+
 /// The network a hop belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsInfo {
@@ -47,6 +52,7 @@ pub fn is_public(addr: IpAddr) -> bool {
 fn is_public_v4(a: Ipv4Addr) -> bool {
     let [b0, b1, ..] = a.octets();
     let shared = b0 == 100 && (64..128).contains(&b1); // 100.64.0.0/10
+    let benchmarking = b0 == 198 && (b1 == 18 || b1 == 19); // 198.18.0.0/15
     !(a.is_private()
         || a.is_loopback()
         || a.is_link_local()
@@ -55,23 +61,36 @@ fn is_public_v4(a: Ipv4Addr) -> bool {
         || a.is_documentation()
         || a.is_multicast()
         || shared
+        || benchmarking
         || b0 == 0
         || b0 >= 240)
 }
 
 fn is_public_v6(a: Ipv6Addr) -> bool {
-    if let Some(v4) = a.to_ipv4_mapped() {
+    // IPv4 inside IPv6: mapped and compatible (::/96), 6to4 and NAT64.
+    if let Some(v4) = a.to_ipv4() {
         return is_public_v4(v4);
     }
-    let s0 = a.segments()[0];
+    let (seg, o) = (a.segments(), a.octets());
+    if seg[0] == 0x2002 {
+        return is_public_v4(Ipv4Addr::new(o[2], o[3], o[4], o[5]));
+    }
+    if seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+        return is_public_v4(Ipv4Addr::new(o[12], o[13], o[14], o[15]));
+    }
+    let s0 = seg[0];
     let unique_local = (s0 & 0xfe00) == 0xfc00; // fc00::/7
     let link_local = (s0 & 0xffc0) == 0xfe80; // fe80::/10
-    let documentation = s0 == 0x2001 && a.segments()[1] == 0xdb8;
+    let site_local = (s0 & 0xffc0) == 0xfec0; // fec0::/10, deprecated
+    let local_nat64 = s0 == 0x64 && seg[1] == 0xff9b && seg[2] == 1; // 64:ff9b:1::/48
+    let documentation = s0 == 0x2001 && seg[1] == 0xdb8;
     !(a.is_loopback()
         || a.is_unspecified()
         || a.is_multicast()
         || unique_local
         || link_local
+        || site_local
+        || local_nat64
         || documentation)
 }
 
@@ -113,7 +132,8 @@ pub fn parse_owner(txt: &str) -> Option<String> {
     if fields.len() < 5 {
         return None;
     }
-    fields.last().filter(|s| !s.is_empty()).map(|s| (*s).to_owned())
+    let owner = untrusted::clean(fields.last()?, MAX_OWNER_CHARS);
+    (!owner.is_empty()).then_some(owner)
 }
 
 #[cfg(test)]
@@ -162,6 +182,23 @@ mod tests {
     }
 
     #[test]
+    fn private_addresses_inside_ipv6_wrappers_are_never_asked_about() {
+        for a in [
+            "198.18.0.1",
+            "198.19.255.1",
+            "2002:c0a8:101::1",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::1",
+            "fec0::1",
+            "::192.168.1.1",
+        ] {
+            assert_eq!(origin_query(ip(a)), None, "{a}");
+        }
+        assert!(is_public(ip("2002:0101:0101::1")));
+        assert!(is_public(ip("64:ff9b::101:101")));
+    }
+
+    #[test]
     fn origin_answer_gives_the_first_as() {
         assert_eq!(parse_origin("13335 | 1.1.1.0/24 | AU | apnic | 2011-08-11"), Some(13335));
         assert_eq!(parse_origin("15169 36040 | 8.8.8.0/24 | US | arin |"), Some(15169));
@@ -177,6 +214,16 @@ mod tests {
         );
         assert_eq!(parse_owner("13335 | US | arin | 2010-07-14 | "), None);
         assert_eq!(parse_owner("13335"), None);
+    }
+
+    #[test]
+    fn owner_answer_loses_control_and_bidi_characters_and_is_cut() {
+        assert_eq!(
+            parse_owner("1 | US | arin | 2010-07-14 | EVIL\r\nAS2 GOOD\u{1b}[31m\u{2066}").as_deref(),
+            Some("EVILAS2 GOOD[31m")
+        );
+        let long = format!("1 | US | arin | 2010-07-14 | {}", "x".repeat(500));
+        assert_eq!(parse_owner(&long).map(|o| o.len()), Some(MAX_OWNER_CHARS));
     }
 
     #[test]

@@ -11,6 +11,17 @@ and are independent of upstream WinMTR's version numbers; see
 - The status bar and report footer read "WinMTR-rusted vX.Y.Z - Rust port of WinMTR v0.92";
   the license and credits stay in About.
 
+### Security
+- Both exes load the DLLs they import from System32 only, so a DLL named
+  `iphlpapi.dll` or `dnsapi.dll` placed next to them (for example in Downloads)
+  is no longer run.
+- Both exes are built with Control Flow Guard.
+- Host names from reverse DNS and AS owners from TXT answers lose control and
+  bidi characters and are cut to a sane length, so a hop's DNS can no longer
+  forge report rows, send terminal escapes to the console or disguise a name.
+- The AS lookup no longer sends private addresses wrapped in IPv6 (6to4, NAT64,
+  IPv4-compatible), site-local IPv6 or 198.18.0.0/15 to Team Cymru.
+
 ## [1.2.1] - 2026-12-10
 
 Ctrl+A in the host box.
