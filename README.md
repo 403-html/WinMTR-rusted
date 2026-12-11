@@ -30,6 +30,9 @@ have asked WinMTR for over the years.
   scripts and support tickets.
 - **AS numbers per hop** (opt-in), like `mtr -z`: `AS13335 one.one.one.one`.
 - **Start at hop N.** For when you've met your own router enough times already.
+- **TCP mode** for hosts that drop pings: `-P 443` reaches the target over TCP,
+  while the routers on the way still answer pings.
+- **Sharp on any display.** Scales to each monitor and remembers where you left the window.
 - **Bugs from 2003 fixed.** No negative ping times, no "Unable to get raw socket!",
   and no busy loop when the network is gone. Details in the [changelog](CHANGELOG.md).
 - **One small exe**, for x64, x86 and ARM64. No installer, no runtime, no ads.
@@ -45,6 +48,7 @@ The exes aren't code-signed yet, so Windows SmartScreen may ask first:
 WinMTR github.com                    # opens the window and starts tracing
 WinMTR-cli -c 10 github.com          # 10 pings per hop, then a text report
 WinMTR-cli -c 10 -f 3 -z github.com  # skip two hops, show AS numbers
+WinMTR-cli -P 443 example.com        # host drops pings? reach it over TCP port 443
 ```
 
 | Option | What it does |
@@ -56,6 +60,7 @@ WinMTR-cli -c 10 -f 3 -z github.com  # skip two hops, show AS numbers
 | `-4`, `-6` | IPv4 or IPv6 only |
 | `-z`, `--aslookup` | Show AS numbers (asks Team Cymru's DNS service) |
 | `-f`, `--first-ttl N` | Start at hop N |
+| `-P`, `--tcp-port N` | Also reach the host over TCP on port N, for hosts that drop pings |
 | `-c`, `--count N` | Pings per hop (`WinMTR-cli` only, default 10) |
 
 ## Build

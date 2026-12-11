@@ -6,7 +6,15 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+TCP mode for hosts that drop pings, a window that scales on every monitor, and one
+that remembers where you left it.
+
 ### Added
+- The main window reopens where it was closed: same monitor, position, size, maximized
+  state and column widths (kept in `HKCU\Software\WinMTR\Window`). If that monitor is
+  gone it opens at the default size.
 - TCP mode, for hosts that drop pings: set a TCP port in Options (or `-P PORT` /
   `--tcp-port PORT` on WinMTR.exe and WinMTR-cli.exe). Each probe then also tries a TCP
   connection to that port with the same TTL; routers are still found with ICMP, and the
@@ -128,7 +136,8 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.3...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.3...v1.3.0
 [1.2.3]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.0...v1.2.1
