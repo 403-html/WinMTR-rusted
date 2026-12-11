@@ -4,6 +4,7 @@
 
 mod about;
 mod clipboard;
+mod dpi;
 mod main_window;
 mod options_dialog;
 mod properties_dialog;

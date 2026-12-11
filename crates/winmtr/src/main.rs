@@ -10,6 +10,8 @@
 
 #[cfg(windows)]
 mod gui;
+#[cfg(windows)]
+mod layout;
 
 #[cfg(windows)]
 fn main() {
