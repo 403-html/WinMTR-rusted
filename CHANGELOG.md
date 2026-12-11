@@ -11,7 +11,8 @@ and are independent of upstream WinMTR's version numbers; see
   `--tcp-port PORT` on WinMTR.exe and WinMTR-cli.exe). Each probe then also tries a TCP
   connection to that port with the same TTL; routers are still found with ICMP, and the
   target shows up when it accepts or refuses the connection. Saved as `TCPPort` in
-  `HKCU\Software\WinMTR\Config`; empty or 0 turns it off.
+  `HKCU\Software\WinMTR\Config`; empty or 0 turns it off. Asked for in
+  [WinMTR-Official#2](https://github.com/WinMTR/WinMTR-Official/issues/2).
 
 ### Fixed
 - On a monitor with a different display scaling (e.g. a 200 % laptop screen next to a
