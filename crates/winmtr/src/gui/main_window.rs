@@ -8,10 +8,12 @@ use std::rc::Rc;
 
 use winsafe::{self as w, co, gui, prelude::*};
 
+use winmtr_app::ports::WindowStateStore;
 use winmtr_app::presenter::{MainPresenter, PresenterDeps};
 use winmtr_app::view::{COLUMNS, ExportKind, MainView, MainViewModel};
 use winmtr_domain::cmdline::CommandLine;
 use winmtr_domain::properties::HostProperties;
+use winmtr_domain::window_state::WindowState;
 
 use super::dpi::{self, Fonts};
 use super::{CAPTION, options_dialog, properties_dialog};
@@ -25,6 +27,9 @@ const IDOK: u16 = 1;
 const IDCANCEL: u16 = 2;
 const ID_SELECT_ALL: u16 = 100;
 
+/// Left, top (physical) and client width, height (logical) of a window.
+type NormalPlacement = (i32, i32, i32, i32);
+
 /// A modal popup requested by the presenter, shown once the presenter call returns.
 enum Popup {
     Message(String),
@@ -37,6 +42,12 @@ pub struct View {
     popups: Rc<RefCell<Vec<Popup>>>,
     /// DPI the controls are currently laid out for.
     dpi: Rc<Cell<u32>>,
+    windows: Rc<dyn WindowStateStore>,
+    /// The state stored by the last run, until the window is created.
+    saved: Rc<Cell<Option<WindowState>>>,
+    /// Position and logical client size the last time the window was neither
+    /// maximized nor minimized: what is saved, and restored next time.
+    normal: Rc<Cell<Option<NormalPlacement>>>,
     fonts: Fonts,
     wnd: gui::WindowMain,
     host_label: gui::Label,
@@ -80,7 +91,7 @@ fn button(parent: &gui::WindowMain, text: &str, ctrl: C, id: u16) -> gui::Button
 }
 
 impl MainWindow {
-    pub fn new() -> Self {
+    pub fn new(windows: Rc<dyn WindowStateStore>) -> Self {
         let wnd = gui::WindowMain::new(gui::WindowMainOpts {
             title: CAPTION,
             size: MAIN_CLIENT,
@@ -141,6 +152,9 @@ impl MainWindow {
         let view = View {
             popups: Rc::new(RefCell::new(Vec::new())),
             dpi: Rc::new(Cell::new(BASE_DPI)),
+            windows,
+            saved: Rc::new(Cell::new(None)),
+            normal: Rc::new(Cell::new(None)),
             fonts: Fonts::default(),
             wnd,
             host_label,
@@ -165,7 +179,10 @@ impl MainWindow {
     /// Wires events, shows the window and runs the message loop.
     pub fn run(self, deps: PresenterDeps, cmd: CommandLine) -> w::AnyResult<i32> {
         self.events(deps, cmd);
-        self.view.wnd.run_main(None)
+        let saved = self.view.windows.load_window().filter(|s| dpi::on_a_monitor(s.left, s.top));
+        let show = saved.filter(|s| s.maximized).map(|_| co::SW::SHOWMAXIMIZED);
+        self.view.saved.set(saved);
+        self.view.wnd.run_main(show)
     }
 
     /// Runs `f` on the presenter, then shows any popups it queued. While a
@@ -180,6 +197,41 @@ impl MainWindow {
         self.view.flush_popups();
     }
 
+    /// Layout, DPI and minimum size, and tracking the size to save.
+    fn sizing_events(&self) {
+        let v = &self.view;
+
+        let me = self.clone();
+        v.wnd.on().wm_size(move |_| {
+            me.view.relayout();
+            me.view.track_normal();
+            Ok(())
+        });
+
+        let me = self.clone();
+        v.wnd.on().wm_move(move |_| {
+            me.view.track_normal();
+            Ok(())
+        });
+
+        // Moved to a monitor with another scaling: re-size everything for it.
+        let me = self.clone();
+        v.wnd.on().wm(co::WM::DPICHANGED, move |p| {
+            me.view.set_dpi(dpi::new_dpi(p));
+            dpi::accept_suggested_rect(me.view.wnd.hwnd(), p);
+            me.view.relayout();
+            Ok(0)
+        });
+
+        let me = self.clone();
+        v.wnd.on().wm_get_min_max_info(move |m| {
+            let dpi = dpi::window_dpi(me.view.wnd.hwnd());
+            m.info.ptMinTrackSize =
+                w::POINT::with(layout::scale(MAIN_MIN_SIZE.0, dpi), layout::scale(MAIN_MIN_SIZE.1, dpi));
+            Ok(())
+        });
+    }
+
     fn events(&self, deps: PresenterDeps, cmd: CommandLine) {
         let v = &self.view;
 
@@ -187,7 +239,10 @@ impl MainWindow {
         v.wnd.on().wm_create(move |_| {
             let dpi = dpi::window_dpi(me.view.wnd.hwnd());
             me.view.set_dpi(dpi);
-            dpi::fit_window(me.view.wnd.hwnd(), MAIN_CLIENT, dpi);
+            match me.view.saved.take() {
+                Some(state) => me.view.restore(&state),
+                None => dpi::fit_window(me.view.wnd.hwnd(), MAIN_CLIENT, dpi),
+            }
             me.view.relayout();
             me.view.wnd.hwnd().SetTimer(TIMER_ID, TIMER_MS, None)?;
             me.view.host.hwnd().SetFocus();
@@ -208,28 +263,7 @@ impl MainWindow {
             Ok(())
         });
 
-        let me = self.clone();
-        v.wnd.on().wm_size(move |_| {
-            me.view.relayout();
-            Ok(())
-        });
-
-        // Moved to a monitor with another scaling: re-size everything for it.
-        let me = self.clone();
-        v.wnd.on().wm(co::WM::DPICHANGED, move |p| {
-            me.view.set_dpi(dpi::new_dpi(p));
-            dpi::accept_suggested_rect(me.view.wnd.hwnd(), p);
-            me.view.relayout();
-            Ok(0)
-        });
-
-        let me = self.clone();
-        v.wnd.on().wm_get_min_max_info(move |m| {
-            let dpi = dpi::window_dpi(me.view.wnd.hwnd());
-            m.info.ptMinTrackSize =
-                w::POINT::with(layout::scale(MAIN_MIN_SIZE.0, dpi), layout::scale(MAIN_MIN_SIZE.1, dpi));
-            Ok(())
-        });
+        self.sizing_events();
 
         let me = self.clone();
         v.wnd.on().wm_close(move || {
@@ -322,6 +356,49 @@ impl View {
                 client_area: w::SIZE::default(),
             });
         }
+    }
+
+    /// Opens where the last run closed: moves first, so a move to a monitor
+    /// with another scaling re-scales everything, then sizes for its DPI.
+    fn restore(&self, state: &WindowState) {
+        let hwnd = self.wnd.hwnd();
+        let _ = hwnd.SetWindowPos(
+            w::HwndPlace::None,
+            w::POINT::with(state.left, state.top),
+            w::SIZE::default(),
+            co::SWP::NOZORDER | co::SWP::NOACTIVATE | co::SWP::NOSIZE,
+        );
+        let dpi = self.dpi.get();
+        dpi::resize_client(hwnd, (state.width, state.height), dpi);
+        for (i, width) in (0_u32..).zip(state.columns) {
+            let _ = self.list.cols().get(i).set_width(layout::scale(width, dpi));
+        }
+    }
+
+    /// Remembers the window's position and size while it is neither maximized
+    /// nor minimized.
+    fn track_normal(&self) {
+        let hwnd = self.wnd.hwnd();
+        if hwnd.IsZoomed() || hwnd.IsIconic() {
+            return;
+        }
+        let (Ok(outer), Ok(client)) = (hwnd.GetWindowRect(), hwnd.GetClientRect()) else { return };
+        let dpi = self.dpi.get();
+        let logical = |v| layout::rescale(v, dpi, BASE_DPI);
+        self.normal.set(Some((outer.left, outer.top, logical(client.right), logical(client.bottom))));
+    }
+
+    /// Saves where the window is, for the next run.
+    fn save_window_state(&self) {
+        let Some((left, top, width, height)) = self.normal.get() else { return };
+        let dpi = self.dpi.get();
+        let mut columns = [0; COLUMNS.len()];
+        for (i, slot) in (0_u32..).zip(&mut columns) {
+            let width = self.list.cols().get(i).width().ok().and_then(|w| i32::try_from(w).ok());
+            *slot = layout::rescale(width.unwrap_or_default(), dpi, BASE_DPI);
+        }
+        let maximized = self.wnd.hwnd().IsZoomed();
+        let _ = self.windows.save_window(&WindowState { left, top, width, height, maximized, columns });
     }
 
     /// Places every control for the current client area and DPI.
@@ -473,6 +550,7 @@ impl MainView for View {
     }
 
     fn close(&self) {
+        self.save_window_state();
         let _ = self.wnd.hwnd().DestroyWindow();
     }
 }

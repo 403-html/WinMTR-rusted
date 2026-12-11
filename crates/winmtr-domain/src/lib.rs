@@ -23,3 +23,4 @@ pub mod report;
 pub mod session_state;
 pub mod table;
 pub mod untrusted;
+pub mod window_state;

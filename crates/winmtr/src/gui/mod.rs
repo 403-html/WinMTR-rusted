@@ -48,7 +48,7 @@ pub fn run_main(cmd: &CommandLine) -> i32 {
         sleeper: Arc::new(ThreadSleeper),
         txt: Arc::new(SystemTxt),
     };
-    let window = main_window::MainWindow::new();
+    let window = main_window::MainWindow::new(Rc::new(RegistryStore::new(UPSTREAM_ROOT)));
     let deps = PresenterDeps {
         view: Rc::new(window.view()),
         settings: Rc::new(RegistryStore::new(UPSTREAM_ROOT)),

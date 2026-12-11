@@ -122,19 +122,41 @@ fn widen_label_to_fit(hwnd: &w::HWND, font: &w::HFONT) {
 /// Resizes `hwnd` to a `logical_client` area at `dpi`, keeping it centred
 /// where it is.
 pub fn fit_window(hwnd: &w::HWND, logical_client: (i32, i32), dpi: u32) {
+    let Some((ow, oh)) = outer_size(hwnd, logical_client, dpi) else { return };
+    let Ok(now) = hwnd.GetWindowRect() else { return };
+    let now = Rect::new(now.left, now.top, now.right - now.left, now.bottom - now.top);
+    set_rect(hwnd, now.resized_around_center(ow, oh));
+}
+
+/// Resizes `hwnd` to a `logical_client` area at `dpi`, keeping its top-left corner.
+pub fn resize_client(hwnd: &w::HWND, logical_client: (i32, i32), dpi: u32) {
+    let Some((ow, oh)) = outer_size(hwnd, logical_client, dpi) else { return };
+    let _ = hwnd.SetWindowPos(
+        w::HwndPlace::None,
+        w::POINT::default(),
+        w::SIZE::with(ow, oh),
+        co::SWP::NOZORDER | co::SWP::NOACTIVATE | co::SWP::NOMOVE,
+    );
+}
+
+/// The outer size of `hwnd` for a `logical_client` area at `dpi`.
+fn outer_size(hwnd: &w::HWND, logical_client: (i32, i32), dpi: u32) -> Option<(i32, i32)> {
     let (cw, ch) = (layout::scale(logical_client.0, dpi), layout::scale(logical_client.1, dpi));
-    let Ok(outer) = w::AdjustWindowRectExForDpi(
+    let outer = w::AdjustWindowRectExForDpi(
         w::RECT { left: 0, top: 0, right: cw, bottom: ch },
         hwnd.style(),
         false,
         hwnd.style_ex(),
         dpi,
-    ) else {
-        return;
-    };
-    let Ok(now) = hwnd.GetWindowRect() else { return };
-    let now = Rect::new(now.left, now.top, now.right - now.left, now.bottom - now.top);
-    set_rect(hwnd, now.resized_around_center(outer.right - outer.left, outer.bottom - outer.top));
+    )
+    .ok()?;
+    Some((outer.right - outer.left, outer.bottom - outer.top))
+}
+
+/// Whether the title bar of a window at `left`, `top` would be on a monitor.
+pub fn on_a_monitor(left: i32, top: i32) -> bool {
+    let probe = w::RECT { left, top, right: left + 120, bottom: top + 24 };
+    w::HMONITOR::MonitorFromRect(probe, co::MONITOR::DEFAULTTONULL) != w::HMONITOR::NULL
 }
 
 /// The new DPI a `WM_DPICHANGED` announces.
