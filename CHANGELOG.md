@@ -6,6 +6,14 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-11
+
+Names the port's copyright holder.
+
+### Changed
+- The License & Credits dialog, the exe file properties and NOTICE name the port's
+  copyright holder: Tymoteusz Stępień (403-html).
+
 ## [1.2.2] - 2026-12-10
 
 Shorter window title and footer, and security hardening.
@@ -104,7 +112,8 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.1.0...v1.2.0
