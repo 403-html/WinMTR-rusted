@@ -21,3 +21,4 @@ pub mod registry;
 pub mod resolver;
 #[cfg(windows)]
 mod sockaddr;
+pub mod tcp;

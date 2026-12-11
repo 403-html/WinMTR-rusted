@@ -41,6 +41,7 @@ fn harness_with(cmd: &str, settings: MemorySettings) -> Harness {
             resolver: Arc::new(resolver),
             sleeper: Arc::new(NoSleep),
             txt: Arc::new(crate::fakes::FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         },
     };
     let presenter = MainPresenter::new(deps, &CommandLine::parse(cmd));
@@ -276,6 +277,7 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
             ip_version: IpVersion::Auto,
             as_lookup: false,
             first_hop: "1".into(),
+            tcp_port: String::new(),
         }
     );
     h.presenter.apply_options(&OptionsForm {
@@ -286,10 +288,28 @@ fn options_dialog_shows_current_values_and_saves_valid_changes() {
         ip_version: IpVersion::Auto,
         as_lookup: false,
         first_hop: "1".into(),
+        tcp_port: String::new(),
     });
     let o = h.presenter.options();
     assert_eq!((o.interval_ms(), o.ping_size(), o.max_lru(), o.resolve_names()), (2500, 128, 10, false));
     assert_eq!(*h.settings.options.borrow(), Some(o));
+}
+
+#[test]
+fn tcp_port_is_shown_saved_and_validated() {
+    let mut h = harness();
+    let mut form = h.presenter.options_form();
+    form.tcp_port = "443".into();
+    h.presenter.apply_options(&form);
+    assert_eq!(h.presenter.options().tcp_port(), Some(443));
+    assert_eq!(h.presenter.options_form().tcp_port, "443");
+    form.tcp_port = "70000".into();
+    h.presenter.apply_options(&form);
+    assert_eq!(h.view.messages.borrow().len(), 1, "out of range is reported");
+    assert_eq!(h.presenter.options().tcp_port(), Some(443));
+    form.tcp_port = String::new();
+    h.presenter.apply_options(&form);
+    assert_eq!(h.presenter.options().tcp_port(), None, "empty turns TCP off");
 }
 
 #[test]
@@ -303,6 +323,7 @@ fn invalid_options_are_reported_and_not_saved() {
         ip_version: IpVersion::Auto,
         as_lookup: false,
         first_hop: "1".into(),
+        tcp_port: String::new(),
     });
     assert_eq!(h.view.messages.borrow().len(), 1);
     assert_eq!(h.presenter.options(), Options::default());
@@ -324,6 +345,7 @@ fn shrinking_max_lru_trims_saved_history() {
         ip_version: IpVersion::Auto,
         as_lookup: false,
         first_hop: "1".into(),
+        tcp_port: String::new(),
     });
     let saved = h.settings.history.borrow().clone().unwrap();
     assert_eq!(saved.hosts().collect::<Vec<_>>(), vec!["1.1.1.1", "2.2.2.2"]);

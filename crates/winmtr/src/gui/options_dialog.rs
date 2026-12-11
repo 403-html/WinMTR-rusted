@@ -105,7 +105,7 @@ fn selected_ip_version(combo: &gui::ComboBox) -> IpVersion {
 
 /// Shows the dialog; returns the edited fields, or `None` on Cancel.
 pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
-    let size = (376, 310);
+    let size = (376, 338);
     let wnd = gui::WindowModal::new(gui::WindowModalOpts { title: "Options", size, ..Default::default() });
     dpi::fixed_layout(&wnd, wnd.on(), size);
 
@@ -122,13 +122,15 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
     let ip_version = ip_version_combo(&wnd, current.ip_version, (118, 209));
     label(&wnd, "Start at hop:", (240, 213));
     let first_hop = edit(&wnd, &current.first_hop, (304, 209), true);
+    label(&wnd, "TCP port, for hosts that drop pings:", (22, 243));
+    let tcp_port = edit(&wnd, &current.tcp_port, (304, 239), true);
     let as_lookup =
-        check(&wnd, "Show AS numbers (asks Team Cymru's DNS service)", (22, 241), 330, current.as_lookup);
+        check(&wnd, "Show AS numbers (asks Team Cymru's DNS service)", (22, 269), 330, current.as_lookup);
     let ok = gui::Button::new(
         &wnd,
         gui::ButtonOpts {
             text: "&OK",
-            position: (80, 274),
+            position: (80, 302),
             width: 75,
             height: 23,
             ctrl_id: IDOK,
@@ -140,7 +142,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
         &wnd,
         gui::ButtonOpts {
             text: "&Cancel",
-            position: (212, 274),
+            position: (212, 302),
             width: 75,
             height: 23,
             ctrl_id: IDCANCEL,
@@ -166,6 +168,7 @@ pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsFor
             ip_version: selected_ip_version(&ip_version),
             as_lookup: as_lookup.is_checked(),
             first_hop: first_hop.text().unwrap_or_default(),
+            tcp_port: tcp_port.text().unwrap_or_default(),
         });
         w2.close();
         Ok(())

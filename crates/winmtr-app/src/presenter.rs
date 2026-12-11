@@ -198,6 +198,7 @@ impl MainPresenter {
             ip_version: self.options.ip_version(),
             as_lookup: self.options.as_lookup(),
             first_hop: self.options.first_hop().get().to_string(),
+            tcp_port: self.options.tcp_port_text(),
         }
     }
 
@@ -211,7 +212,11 @@ impl MainPresenter {
         )
         .and_then(|o| {
             let first_hop = Options::parse_first_hop(atoi(&form.first_hop).into())?;
-            Ok(o.with_ip_version(form.ip_version).with_as_lookup(form.as_lookup).with_first_hop(first_hop))
+            let tcp_port = Options::parse_tcp_port(atoi(&form.tcp_port).into())?;
+            Ok(o.with_ip_version(form.ip_version)
+                .with_as_lookup(form.as_lookup)
+                .with_first_hop(first_hop)
+                .with_tcp_port(tcp_port))
         });
         match parsed {
             Ok(options) => {

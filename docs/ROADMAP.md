@@ -12,10 +12,15 @@ features people have asked WinMTR for, in this order, one pull request each:
 Principles stay as in milestone 1: test-first, hexagonal layering, a single
 portable exe per program, no third-party tools or drivers.
 
-## Deferred
+## TCP mode
 
-- **TCP probe mode** ([WinMTR-Official#2](https://github.com/WinMTR/WinMTR-Official/issues/2)).
-  Per-hop TCP traceroute needs raw sockets, which Windows desktop editions block
-  for TCP even for administrators; tools that do it ship a packet driver such as
-  Npcap. A TCP connect "ping" to the final host only would work without that, and
-  can be picked up later.
+Asked for in [WinMTR-Official#2](https://github.com/WinMTR/WinMTR-Official/issues/2).
+A TCP port (Options dialog, `-P` / `--tcp-port`) makes every probe send an ICMP
+echo and a TCP connection attempt with the same TTL. Routers still answer the
+ICMP echo; the target is found when it accepts or refuses the connection, so a
+host that drops pings shows up with its latency and loss.
+
+A TCP-only trace stays out of reach without third-party drivers: Windows does
+not let programs send raw TCP packets, even as administrator, and does not tell
+a program about the ICMP "time exceeded" replies its TCP packets trigger
+(`TCP_FAIL_CONNECT_ON_ICMP_ERROR` was tried: it reports nothing for them).

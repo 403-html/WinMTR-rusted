@@ -23,6 +23,8 @@ const USAGE: &str = concat!(
     "     --ipv6, -6. Trace over IPv6 only.\n",
     "     --aslookup, -z. Show AS numbers (asks Team Cymru's DNS service).\n",
     "     --first-ttl, -f VALUE. Start at this hop (default 1).\n",
+    "     --tcp-port, -P VALUE. Also reach the host over TCP on this port, for hosts\n",
+    "                           that drop pings (routers are still found with ICMP).\n",
     "     --help, -h. Print this help.\n\n",
     "Settings saved by WinMTR.exe are not used, so results do not depend on them.\n",
     "Exit codes: 0 report printed, 1 host could not be traced, 2 bad usage.\n",
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
     use winmtr_windows::dns::SystemTxt;
     use winmtr_windows::icmp::IcmpProber;
     use winmtr_windows::resolver::SystemResolver;
+    use winmtr_windows::tcp::TcpProber;
 
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let cmd = CommandLine::parse(&raw.join(" "));
@@ -76,6 +79,7 @@ fn main() -> ExitCode {
         resolver: Arc::new(SystemResolver),
         sleeper: Arc::new(ThreadSleeper),
         txt: Arc::new(SystemTxt),
+        tcp: Arc::new(TcpProber),
     };
     let request = ReportRequest { host: host.clone(), options, cycles };
     let report = run_report(&request, deps, |addr| {

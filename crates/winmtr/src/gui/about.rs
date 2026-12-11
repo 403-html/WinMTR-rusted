@@ -25,6 +25,7 @@ Options:\n\
      --ipv6, -6. Trace over IPv6 only.\n\
      --aslookup, -z. Show AS numbers (asks Team Cymru).\n\
      --first-ttl, -f VALUE. Start at this hop (default 1).\n\
+     --tcp-port, -P VALUE. Also reach the host over TCP (for hosts that drop pings).\n\
      --help, -h. Print this help.";
 
 fn text_with_ok<P: GuiParent + Clone + 'static>(
