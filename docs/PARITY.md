@@ -101,3 +101,7 @@ Features added after 1.0.0; the plan is in [ROADMAP.md](ROADMAP.md).
   Options "Start at hop", `FirstTTL` registry value, `-f`/`--first-ttl`. Default 1, as upstream.
 - AS lookup (`ASLookup` registry value, `-z`): off by default, so names, rows and
   exports stay exactly as upstream unless it is turned on.
+- TCP mode ([WinMTR-Official#2](https://github.com/WinMTR/WinMTR-Official/issues/2)):
+  Options "TCP port", `TCPPort` registry value, `-P`/`--tcp-port`. Off by default.
+- Per-monitor DPI scaling, and the main window's position, size and column widths
+  kept in `HKCU\Software\WinMTR\Window` (upstream always opened at its default size).
