@@ -6,15 +6,18 @@
 //! HKCU\Software\<root>\Config   PingSize, MaxLRU, UseDNS (DWORD), Interval (DWORD, ms)
 //!                               IPVersion, ASLookup, FirstTTL, TCPPort (DWORD, not upstream)
 //! HKCU\Software\<root>\LRU      NrLRU (DWORD), Host1..HostN (REG_SZ)
+//! HKCU\Software\<root>\Window   Left, Top (DWORD, signed), Width, Height, Maximized (DWORD),
+//!                               Columns (REG_SZ, comma-separated); not upstream
 //! ```
 
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
-use winmtr_app::ports::SettingsStore;
+use winmtr_app::ports::{SettingsStore, WindowStateStore};
 use winmtr_domain::history::HostHistory;
 use winmtr_domain::ip_version::IpVersion;
 use winmtr_domain::options::Options;
+use winmtr_domain::window_state::WindowState;
 
 /// Upstream's key name.
 pub const UPSTREAM_ROOT: &str = r"Software\WinMTR";
@@ -117,6 +120,37 @@ impl SettingsStore for RegistryStore {
     }
 }
 
+impl WindowStateStore for RegistryStore {
+    fn load_window(&self) -> Option<WindowState> {
+        let key = self.open("Window")?;
+        // DWORDs hold the signed values bit for bit: a window left of the
+        // primary monitor has a negative position.
+        let int =
+            |name: &str| key.get_value::<u32, _>(name).ok().map(|v| i32::from_ne_bytes(v.to_ne_bytes()));
+        WindowState::from_stored(
+            int("Left"),
+            int("Top"),
+            int("Width"),
+            int("Height"),
+            int("Maximized").map(|v| v != 0),
+            key.get_value::<String, _>("Columns").ok().as_deref(),
+        )
+    }
+
+    fn save_window(&self, state: &WindowState) -> Result<(), String> {
+        let key = self.create("Window")?;
+        let set = |name: &str, v: i32| {
+            key.set_value(name, &u32::from_ne_bytes(v.to_ne_bytes())).map_err(|e| e.to_string())
+        };
+        set("Left", state.left)?;
+        set("Top", state.top)?;
+        set("Width", state.width)?;
+        set("Height", state.height)?;
+        set("Maximized", i32::from(state.maximized))?;
+        key.set_value("Columns", &state.columns_text()).map_err(|e| e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +194,35 @@ mod tests {
         let root = TempRoot::new("missing");
         assert_eq!(root.store().load_options(), Options::default());
         assert_eq!(root.store().load_history(5).hosts().count(), 0);
+        assert_eq!(root.store().load_window(), None);
+    }
+
+    #[test]
+    fn window_state_round_trips_with_negative_positions() {
+        let root = TempRoot::new("window");
+        let state = WindowState {
+            left: -2700,
+            top: -40,
+            width: 800,
+            height: 500,
+            maximized: true,
+            columns: [200, 30, 55, 40, 40, 50, 50, 50, 0],
+        };
+        root.store().save_window(&state).unwrap();
+        assert_eq!(root.store().load_window(), Some(state));
+        let key = root.key("Window");
+        assert_eq!(key.get_value::<String, _>("Columns").unwrap(), "200,30,55,40,40,50,50,50,0");
+    }
+
+    #[test]
+    fn corrupt_window_state_means_defaults() {
+        let root = TempRoot::new("window-bad");
+        let key = root.key("Window");
+        for name in ["Left", "Top", "Width", "Height"] {
+            key.set_value(name, &5_u32).unwrap();
+        }
+        key.set_value("Columns", &"1,2,3").unwrap();
+        assert_eq!(root.store().load_window(), None);
     }
 
     #[test]

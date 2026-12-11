@@ -108,6 +108,15 @@ pub trait SettingsStore {
     fn save_history(&self, history: &winmtr_domain::history::HostHistory) -> Result<(), String>;
 }
 
+/// Persistence of the main window's position, size and column widths.
+pub trait WindowStateStore {
+    /// The stored state, or `None` to open at the defaults.
+    fn load_window(&self) -> Option<winmtr_domain::window_state::WindowState>;
+    /// # Errors
+    /// A message describing why the state could not be saved.
+    fn save_window(&self, state: &winmtr_domain::window_state::WindowState) -> Result<(), String>;
+}
+
 /// Plain-text clipboard.
 pub trait Clipboard {
     /// # Errors
