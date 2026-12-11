@@ -6,7 +6,8 @@ use winsafe::{self as w, co, gui, prelude::*};
 
 const IDOK: u16 = 1;
 
-const CREDITS: &str = "WinMTR-rusted is licensed under GPL V2.\n\n\
+const CREDITS: &str = "WinMTR-rusted (c) 2026 Tymoteusz Stępień (403-html),\n\
+licensed under GPL V2.\n\n\
 Based on WinMTR v0.92 (c) 2010-2011 Appnor MSP,\n\
 started in 2000 by Vasile Laurentiu Stanimir,\n\
 maintained by Dragos Manac.\n\n\
@@ -53,7 +54,7 @@ fn text_with_ok<P: GuiParent + Clone + 'static>(
 }
 
 pub fn show_license(parent: &impl GuiParent) {
-    let size = (360, 200);
+    let size = (360, 215);
     let wnd = gui::WindowModal::new(gui::WindowModalOpts {
         title: "License & Credits",
         size,
