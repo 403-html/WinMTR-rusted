@@ -6,6 +6,14 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Fixed
+- On a monitor with a different display scaling (e.g. a 200 % laptop screen next to a
+  100 % external one) the window opened squeezed: controls kept their 100 % pixel sizes
+  while the title bar, list header and status bar grew, and resizing did not help. All
+  windows now scale their controls and fonts to the monitor they are on, and re-scale
+  when moved to another monitor.
+- The command-line help window cut off its last line.
+
 ## [1.2.3] - 2026-12-11
 
 Names the port's copyright holder.

@@ -5,6 +5,8 @@ use winsafe::{co, gui, prelude::*};
 
 use winmtr_domain::properties::HostProperties;
 
+use super::dpi;
+
 const IDOK: u16 = 1;
 
 fn field(parent: &gui::WindowModal, caption: &str, value: &str, at: (i32, i32), label_w: i32, edit_w: i32) {
@@ -26,11 +28,10 @@ fn field(parent: &gui::WindowModal, caption: &str, value: &str, at: (i32, i32), 
 }
 
 pub fn show(parent: &impl GuiParent, p: &HostProperties) {
-    let wnd = gui::WindowModal::new(gui::WindowModalOpts {
-        title: "Host properties",
-        size: (310, 260),
-        ..Default::default()
-    });
+    let size = (310, 260);
+    let wnd =
+        gui::WindowModal::new(gui::WindowModalOpts { title: "Host properties", size, ..Default::default() });
+    dpi::fixed_layout(&wnd, wnd.on(), size);
     field(&wnd, "Name:", &p.name, (20, 20), 60, 210);
     field(&wnd, "IP Address:", &p.ip, (20, 48), 70, 200);
     let _ = gui::Edit::new(

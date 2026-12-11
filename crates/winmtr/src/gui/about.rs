@@ -4,6 +4,8 @@
 
 use winsafe::{self as w, co, gui, prelude::*};
 
+use super::dpi;
+
 const IDOK: u16 = 1;
 
 const CREDITS: &str = "WinMTR-rusted (c) 2026 Tymoteusz Stępień (403-html),\n\
@@ -60,6 +62,7 @@ pub fn show_license(parent: &impl GuiParent) {
         size,
         ..Default::default()
     });
+    dpi::fixed_layout(&wnd, wnd.on(), size);
     let w2 = wnd.clone();
     text_with_ok(&wnd, CREDITS, size, move || w2.close());
     let _ = wnd.show_modal(parent);
@@ -67,7 +70,7 @@ pub fn show_license(parent: &impl GuiParent) {
 
 /// Shown for `-h`/`--help`, before any main window exists.
 pub fn show_help_standalone() -> i32 {
-    let size = (400, 265);
+    let size = (400, 300);
     let wnd = gui::WindowMain::new(gui::WindowMainOpts {
         title: "WinMTR",
         size,
@@ -75,6 +78,7 @@ pub fn show_help_standalone() -> i32 {
         process_dlg_msgs: true,
         ..Default::default()
     });
+    dpi::fixed_layout(&wnd, wnd.on(), size);
     let w2 = wnd.clone();
     let text = format!("WinMTR-rusted v{} is offered under GPL V2\n\n{HELP}", env!("CARGO_PKG_VERSION"));
     text_with_ok(&wnd, &text, size, move || w2.close());

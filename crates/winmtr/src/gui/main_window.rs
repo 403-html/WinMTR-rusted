@@ -2,7 +2,7 @@
 //! Main window (upstream `IDD_WINMTR_DIALOG`): host combo, Start/Options/Exit,
 //! copy/export buttons, the 9-column hop list and a status bar.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -13,13 +13,13 @@ use winmtr_app::view::{COLUMNS, ExportKind, MainView, MainViewModel};
 use winmtr_domain::cmdline::CommandLine;
 use winmtr_domain::properties::HostProperties;
 
+use super::dpi::{self, Fonts};
 use super::{CAPTION, options_dialog, properties_dialog};
+use crate::layout::{self, BASE_DPI, MAIN_CLIENT, MAIN_MIN_SIZE, MainCtrl as C, Rect};
 
 /// Upstream `WINMTR_DIALOG_TIMER`.
 const TIMER_ID: usize = 1;
 const TIMER_MS: u32 = 100;
-/// Upstream `OnSizing` minimum.
-const MIN_SIZE: (i32, i32) = (600, 250);
 /// Dialog-manager ids so Enter starts and Esc exits, as in the upstream dialog.
 const IDOK: u16 = 1;
 const IDCANCEL: u16 = 2;
@@ -35,7 +35,11 @@ enum Popup {
 #[derive(Clone)]
 pub struct View {
     popups: Rc<RefCell<Vec<Popup>>>,
+    /// DPI the controls are currently laid out for.
+    dpi: Rc<Cell<u32>>,
+    fonts: Fonts,
     wnd: gui::WindowMain,
+    host_label: gui::Label,
     host: gui::ComboBox,
     start: gui::Button,
     options: gui::Button,
@@ -55,23 +59,21 @@ pub struct MainWindow {
     presenter: Rc<RefCell<Option<MainPresenter>>>,
 }
 
-fn button(
-    parent: &gui::WindowMain,
-    text: &str,
-    pos: (i32, i32),
-    width: i32,
-    id: u16,
-    horz: gui::Horz,
-) -> gui::Button {
+/// The design rectangle of `ctrl` (96 DPI); [`View::relayout`] places it.
+fn design(ctrl: C) -> Rect {
+    layout::MAIN_SLOTS[ctrl as usize].rect
+}
+
+fn button(parent: &gui::WindowMain, text: &str, ctrl: C, id: u16) -> gui::Button {
+    let r = design(ctrl);
     gui::Button::new(
         parent,
         gui::ButtonOpts {
             text,
-            position: pos,
-            width,
-            height: 23,
+            position: (r.x, r.y),
+            width: r.w,
+            height: r.h,
             ctrl_id: id,
-            resize_behavior: (horz, gui::Vert::None),
             ..Default::default()
         },
     )
@@ -81,7 +83,7 @@ impl MainWindow {
     pub fn new() -> Self {
         let wnd = gui::WindowMain::new(gui::WindowMainOpts {
             title: CAPTION,
-            size: (600, 330),
+            size: MAIN_CLIENT,
             style: co::WS::CAPTION
                 | co::WS::SYSMENU
                 | co::WS::CLIPCHILDREN
@@ -99,42 +101,49 @@ impl MainWindow {
             .ok(),
             ..Default::default()
         });
-        let _ =
-            gui::Label::new(&wnd, gui::LabelOpts { text: "Host:", position: (14, 22), ..Default::default() });
+        let r = design(C::HostLabel);
+        let host_label = gui::Label::new(
+            &wnd,
+            gui::LabelOpts { text: "Host:", position: (r.x, r.y), size: (r.w, r.h), ..Default::default() },
+        );
+        let r = design(C::Host);
         let host = gui::ComboBox::new(
             &wnd,
             gui::ComboBoxOpts {
-                position: (52, 18),
-                width: 246,
+                position: (r.x, r.y),
+                width: r.w,
                 control_style: co::CBS::DROPDOWN | co::CBS::AUTOHSCROLL,
                 ..Default::default()
             },
         );
-        let start = button(&wnd, "&Start", (305, 18), 75, IDOK, gui::Horz::None);
-        let options = button(&wnd, "&Options", (405, 18), 76, 0, gui::Horz::Repos);
-        let exit = button(&wnd, "E&xit", (492, 18), 76, IDCANCEL, gui::Horz::Repos);
-        let copy_text = button(&wnd, "&Copy Text to clipboard", (14, 56), 140, 0, gui::Horz::None);
-        let copy_html = button(&wnd, "Co&py HTML to clipboard", (162, 56), 140, 0, gui::Horz::None);
-        let export_text = button(&wnd, "Export &TEXT", (405, 56), 76, 0, gui::Horz::Repos);
-        let export_html = button(&wnd, "Export &HTML", (492, 56), 76, 0, gui::Horz::Repos);
+        let start = button(&wnd, "&Start", C::Start, IDOK);
+        let options = button(&wnd, "&Options", C::Options, 0);
+        let exit = button(&wnd, "E&xit", C::Exit, IDCANCEL);
+        let copy_text = button(&wnd, "&Copy Text to clipboard", C::CopyText, 0);
+        let copy_html = button(&wnd, "Co&py HTML to clipboard", C::CopyHtml, 0);
+        let export_text = button(&wnd, "Export &TEXT", C::ExportText, 0);
+        let export_html = button(&wnd, "Export &HTML", C::ExportHtml, 0);
+        let r = design(C::List);
         let list = gui::ListView::new(
             &wnd,
             gui::ListViewOpts {
-                position: (10, 90),
-                size: (564, 180),
+                position: (r.x, r.y),
+                size: (r.w, r.h),
                 control_style: co::LVS::REPORT
                     | co::LVS::SINGLESEL
                     | co::LVS::NOSORTHEADER
                     | co::LVS::SHOWSELALWAYS,
                 columns: &COLUMNS,
-                resize_behavior: (gui::Horz::Resize, gui::Vert::Resize),
                 ..Default::default()
             },
         );
         let status = gui::StatusBar::new(&wnd, &[gui::SbPart::Proportional(1)]);
         let view = View {
             popups: Rc::new(RefCell::new(Vec::new())),
+            dpi: Rc::new(Cell::new(BASE_DPI)),
+            fonts: Fonts::default(),
             wnd,
+            host_label,
             host,
             start,
             options,
@@ -176,6 +185,10 @@ impl MainWindow {
 
         let me = self.clone();
         v.wnd.on().wm_create(move |_| {
+            let dpi = dpi::window_dpi(me.view.wnd.hwnd());
+            me.view.set_dpi(dpi);
+            dpi::fit_window(me.view.wnd.hwnd(), MAIN_CLIENT, dpi);
+            me.view.relayout();
             me.view.wnd.hwnd().SetTimer(TIMER_ID, TIMER_MS, None)?;
             me.view.host.hwnd().SetFocus();
             *me.presenter.borrow_mut() = Some(MainPresenter::new(deps.clone(), &cmd));
@@ -195,8 +208,26 @@ impl MainWindow {
             Ok(())
         });
 
+        let me = self.clone();
+        v.wnd.on().wm_size(move |_| {
+            me.view.relayout();
+            Ok(())
+        });
+
+        // Moved to a monitor with another scaling: re-size everything for it.
+        let me = self.clone();
+        v.wnd.on().wm(co::WM::DPICHANGED, move |p| {
+            me.view.set_dpi(dpi::new_dpi(p));
+            dpi::accept_suggested_rect(me.view.wnd.hwnd(), p);
+            me.view.relayout();
+            Ok(0)
+        });
+
+        let me = self.clone();
         v.wnd.on().wm_get_min_max_info(move |m| {
-            m.info.ptMinTrackSize = w::POINT::with(MIN_SIZE.0, MIN_SIZE.1);
+            let dpi = dpi::window_dpi(me.view.wnd.hwnd());
+            m.info.ptMinTrackSize =
+                w::POINT::with(layout::scale(MAIN_MIN_SIZE.0, dpi), layout::scale(MAIN_MIN_SIZE.1, dpi));
             Ok(())
         });
 
@@ -269,6 +300,58 @@ impl MainWindow {
 }
 
 impl View {
+    /// Switches fonts and column widths to `dpi`; the next
+    /// [`relayout`](Self::relayout) places the controls for it.
+    fn set_dpi(&self, dpi: u32) {
+        let old = self.dpi.replace(dpi);
+        self.fonts.apply(self.wnd.hwnd(), dpi);
+        if old != dpi {
+            for col in
+                (0..COLUMNS.len()).filter_map(|i| u32::try_from(i).ok()).map(|i| self.list.cols().get(i))
+            {
+                if let Some(width) = col.width().ok().and_then(|w| i32::try_from(w).ok()) {
+                    let _ = col.set_width(layout::rescale(width, old, dpi));
+                }
+            }
+        }
+        // The status bar takes its height from its font, on WM_SIZE.
+        #[allow(unsafe_code)] // WM_SIZE carries no pointers.
+        unsafe {
+            self.status.hwnd().SendMessage(w::msg::WmSize {
+                request: co::SIZE_R::RESTORED,
+                client_area: w::SIZE::default(),
+            });
+        }
+    }
+
+    /// Places every control for the current client area and DPI.
+    fn relayout(&self) {
+        let Ok(rc) = self.wnd.hwnd().GetClientRect() else { return };
+        if rc.right == 0 && rc.bottom == 0 {
+            return; // minimized
+        }
+        let rects = layout::main_layout((rc.right, rc.bottom), self.dpi.get());
+        let ctrls: [&w::HWND; 10] = [
+            self.host_label.hwnd(),
+            self.host.hwnd(),
+            self.start.hwnd(),
+            self.options.hwnd(),
+            self.exit.hwnd(),
+            self.copy_text.hwnd(),
+            self.copy_html.hwnd(),
+            self.export_text.hwnd(),
+            self.export_html.hwnd(),
+            self.list.hwnd(),
+        ];
+        for (hwnd, mut rect) in ctrls.into_iter().zip(rects) {
+            if rect.h == 0 {
+                // The combo box's height follows its font.
+                rect.h = hwnd.GetWindowRect().map_or(0, |r| r.bottom - r.top);
+            }
+            dpi::set_rect(hwnd, rect);
+        }
+    }
+
     /// Shows queued popups; called only while the presenter is not borrowed.
     fn flush_popups(&self) {
         loop {

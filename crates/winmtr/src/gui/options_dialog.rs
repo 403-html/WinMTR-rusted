@@ -9,7 +9,7 @@ use winsafe::{co, gui, prelude::*};
 use winmtr_app::view::OptionsForm;
 use winmtr_domain::ip_version::IpVersion;
 
-use super::about;
+use super::{about, dpi};
 
 const IDOK: u16 = 1;
 const IDCANCEL: u16 = 2;
@@ -105,11 +105,9 @@ fn selected_ip_version(combo: &gui::ComboBox) -> IpVersion {
 
 /// Shows the dialog; returns the edited fields, or `None` on Cancel.
 pub fn show(parent: &impl GuiParent, current: &OptionsForm) -> Option<OptionsForm> {
-    let wnd = gui::WindowModal::new(gui::WindowModalOpts {
-        title: "Options",
-        size: (376, 310),
-        ..Default::default()
-    });
+    let size = (376, 310);
+    let wnd = gui::WindowModal::new(gui::WindowModalOpts { title: "Options", size, ..Default::default() });
+    dpi::fixed_layout(&wnd, wnd.on(), size);
 
     let license = header(&wnd);
 
