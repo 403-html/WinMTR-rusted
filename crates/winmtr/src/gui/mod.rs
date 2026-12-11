@@ -23,6 +23,7 @@ use winmtr_windows::files::FsFiles;
 use winmtr_windows::icmp::IcmpProber;
 use winmtr_windows::registry::{RegistryStore, UPSTREAM_ROOT};
 use winmtr_windows::resolver::SystemResolver;
+use winmtr_windows::tcp::TcpProber;
 
 /// Window caption (upstream: "WinMTR v0.92 64 bit by Appnor MSP - www.winmtr.net").
 pub const CAPTION: &str = "WinMTR-rusted";
@@ -47,6 +48,7 @@ pub fn run_main(cmd: &CommandLine) -> i32 {
         resolver: Arc::new(SystemResolver),
         sleeper: Arc::new(ThreadSleeper),
         txt: Arc::new(SystemTxt),
+        tcp: Arc::new(TcpProber),
     };
     let window = main_window::MainWindow::new(Rc::new(RegistryStore::new(UPSTREAM_ROOT)));
     let deps = PresenterDeps {

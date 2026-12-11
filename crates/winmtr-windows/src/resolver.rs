@@ -74,7 +74,7 @@ fn addr_v6(addr: IpAddr) -> Option<SOCKADDR_IN6> {
 }
 
 /// getnameinfo needs Winsock initialised; std only does that lazily.
-fn ensure_winsock() {
+pub(crate) fn ensure_winsock() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         let mut data = WSADATA::default();

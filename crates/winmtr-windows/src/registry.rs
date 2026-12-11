@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! HKCU\Software\<root>\Config   PingSize, MaxLRU, UseDNS (DWORD), Interval (DWORD, ms)
-//!                               IPVersion, ASLookup, FirstTTL (DWORD, not upstream)
+//!                               IPVersion, ASLookup, FirstTTL, TCPPort (DWORD, not upstream)
 //! HKCU\Software\<root>\LRU      NrLRU (DWORD), Host1..HostN (REG_SZ)
 //! HKCU\Software\<root>\Window   Left, Top (DWORD, signed), Width, Height, Maximized (DWORD),
 //!                               Columns (REG_SZ, comma-separated); not upstream
@@ -61,6 +61,7 @@ impl SettingsStore for RegistryStore {
         let as_lookup = dword("ASLookup").is_some_and(|v| v != 0);
         let first_hop =
             dword("FirstTTL").and_then(|v| Options::parse_first_hop(v.into()).ok()).unwrap_or(d.first_hop());
+        let tcp_port = dword("TCPPort").and_then(|v| Options::parse_tcp_port(v.into()).ok()).flatten();
         // Each field falls back to its default on its own when out of range.
         let pick = |o: Result<Options, _>| o.ok();
         let options = Options::from_stored(interval_ms, ping_size, max_lru, use_dns).unwrap_or_else(|_| {
@@ -69,7 +70,11 @@ impl SettingsStore for RegistryStore {
             let lru = pick(Options::from_stored(1000, 64, max_lru, true)).unwrap_or(d).max_lru();
             Options::from_stored(interval, size.into(), lru.into(), use_dns).unwrap_or(d)
         });
-        options.with_ip_version(ip_version).with_as_lookup(as_lookup).with_first_hop(first_hop)
+        options
+            .with_ip_version(ip_version)
+            .with_as_lookup(as_lookup)
+            .with_first_hop(first_hop)
+            .with_tcp_port(tcp_port)
     }
 
     fn save_options(&self, options: &Options) -> Result<(), String> {
@@ -81,6 +86,7 @@ impl SettingsStore for RegistryStore {
         set("IPVersion", options.ip_version().stored())?;
         set("ASLookup", u32::from(options.as_lookup()))?;
         set("FirstTTL", options.first_hop().get().into())?;
+        set("TCPPort", options.tcp_port().unwrap_or(0).into())?;
         set("Interval", options.interval_ms())
     }
 
@@ -168,6 +174,19 @@ mod tests {
         fn drop(&mut self) {
             let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
         }
+    }
+
+    #[test]
+    fn tcp_port_round_trips_and_0_or_out_of_range_means_off() {
+        let root = TempRoot::new("tcp");
+        let o = Options::default().with_tcp_port(Some(443));
+        root.store().save_options(&o).unwrap();
+        assert_eq!(root.store().load_options().tcp_port(), Some(443));
+        assert_eq!(root.key("Config").get_value::<u32, _>("TCPPort").unwrap(), 443);
+        root.key("Config").set_value("TCPPort", &70_000_u32).unwrap();
+        assert_eq!(root.store().load_options().tcp_port(), None);
+        root.store().save_options(&Options::default()).unwrap();
+        assert_eq!(root.key("Config").get_value::<u32, _>("TCPPort").unwrap(), 0);
     }
 
     #[test]

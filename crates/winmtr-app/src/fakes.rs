@@ -8,7 +8,7 @@ use std::time::Duration;
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
 
-use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TxtLookup};
+use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TcpConnector, TcpOutcome, TxtLookup};
 
 /// A network where each TTL always yields the same outcome.
 #[derive(Debug, Clone, Default)]
@@ -52,6 +52,37 @@ impl Prober for FakeNetwork {
     }
     fn can_probe(&self, target: IpAddr) -> bool {
         !(self.no_ipv6 && target.is_ipv6())
+    }
+}
+
+/// A target that answers TCP from a given TTL on, and records every port asked.
+#[derive(Debug, Default)]
+pub struct FakeTcp {
+    /// The TTL the target is at; `None`: never answers.
+    pub reached_at: Option<(u8, u32)>,
+    pub ports: std::sync::Mutex<Vec<u16>>,
+}
+
+impl FakeTcp {
+    pub fn reached_at(ttl: u8, rtt_ms: u32) -> Self {
+        Self { reached_at: Some((ttl, rtt_ms)), ..Self::default() }
+    }
+}
+
+impl TcpConnector for FakeTcp {
+    fn connect(
+        &self,
+        _target: IpAddr,
+        port: u16,
+        ttl: Ttl,
+        _timeout: Duration,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> TcpOutcome {
+        self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(port);
+        match self.reached_at {
+            Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_ms },
+            _ => TcpOutcome::NoAnswer,
+        }
     }
 }
 

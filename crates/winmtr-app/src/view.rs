@@ -43,6 +43,8 @@ pub struct OptionsForm {
     pub as_lookup: bool,
     /// "Start at hop" (first TTL probed).
     pub first_hop: String,
+    /// TCP port to also reach the target on; empty or 0: off.
+    pub tcp_port: String,
 }
 
 /// Which export the user asked for.

@@ -60,6 +60,7 @@ mod tests {
             ),
             sleeper: Arc::new(NoSleep),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         }
     }
 

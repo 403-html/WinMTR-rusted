@@ -24,6 +24,29 @@ pub trait Prober: Send + Sync {
     }
 }
 
+/// What a TCP connection attempt found out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TcpOutcome {
+    /// The target accepted or refused the connection after `rtt_ms`: either
+    /// way it was reached.
+    Reached { rtt_ms: u32 },
+    /// No answer before the timeout, or the attempt failed.
+    NoAnswer,
+}
+
+/// A TCP connection attempt with a given TTL / hop limit, closed at once.
+pub trait TcpConnector: Send + Sync {
+    /// Gives up after `timeout`, or soon after `cancel` is set.
+    fn connect(
+        &self,
+        target: IpAddr,
+        port: u16,
+        ttl: Ttl,
+        timeout: Duration,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> TcpOutcome;
+}
+
 /// Name resolution, IPv4 and IPv6.
 pub trait Resolver: Send + Sync {
     /// Forward lookup: every address of `host`, in resolver order. An IP

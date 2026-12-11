@@ -26,6 +26,8 @@ pub struct CommandLine {
     pub as_lookup: bool,
     /// `-f`/`--first-ttl`: the first hop to probe (not in upstream; mtr's `-f`).
     pub first_hop: Option<i32>,
+    /// `-P`/`--tcp-port`: also reach the target over TCP on this port (not in upstream).
+    pub tcp_port: Option<i32>,
 }
 
 impl CommandLine {
@@ -57,6 +59,7 @@ impl CommandLine {
             count: find_option(&cmd, "count", 'c').map(|v| atoi(&v)),
             as_lookup: find_option(&cmd, "aslookup", 'z').is_some(),
             first_hop: find_option(&cmd, "first-ttl", 'f').map(|v| atoi(&v)),
+            tcp_port: find_option(&cmd, "tcp-port", 'P').map(|v| atoi(&v)),
         }
     }
 }
@@ -229,6 +232,14 @@ mod tests {
         assert_eq!((c.first_hop, c.host.as_deref()), (Some(3), Some("example.org")));
         assert_eq!(CommandLine::parse("--first-ttl 4 -n h").first_hop, Some(4));
         assert_eq!(CommandLine::parse("h").first_hop, None);
+    }
+
+    #[test]
+    fn tcp_port_takes_a_value_and_the_host_follows() {
+        let c = CommandLine::parse("-P 443 example.org");
+        assert_eq!((c.tcp_port, c.host.as_deref()), (Some(443), Some("example.org")));
+        assert_eq!(CommandLine::parse("--tcp-port 80 -n h").tcp_port, Some(80));
+        assert_eq!(CommandLine::parse("h").tcp_port, None);
     }
 
     #[test]

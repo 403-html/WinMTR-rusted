@@ -22,6 +22,7 @@ pub struct Options {
     ip_version: IpVersion,
     as_lookup: bool,
     first_hop: Ttl,
+    tcp_port: Option<u16>,
 }
 
 /// Why a value was rejected.
@@ -31,6 +32,7 @@ pub enum OptionsError {
     PingSize(i64),
     MaxLru(i64),
     FirstHop(i64),
+    TcpPort(i64),
 }
 
 impl fmt::Display for OptionsError {
@@ -49,6 +51,7 @@ impl fmt::Display for OptionsError {
                 MAX_LRU_RANGE.end()
             ),
             Self::FirstHop(v) => write!(f, "Start at hop must be between 1 and {MAX_TTL} (got {v})."),
+            Self::TcpPort(v) => write!(f, "TCP port must be between 1 and 65535, or 0 for off (got {v})."),
         }
     }
 }
@@ -67,6 +70,7 @@ impl Default for Options {
             ip_version: IpVersion::Auto,
             as_lookup: false,
             first_hop: Ttl::FIRST,
+            tcp_port: None,
         }
     }
 }
@@ -104,6 +108,7 @@ impl Options {
             ip_version: IpVersion::Auto,
             as_lookup: false,
             first_hop: Ttl::FIRST,
+            tcp_port: None,
         })
     }
 
@@ -174,6 +179,30 @@ impl Options {
         u8::try_from(value).ok().and_then(Ttl::new).ok_or(OptionsError::FirstHop(value))
     }
 
+    /// The TCP port the target is also reached on, for targets that drop
+    /// pings (not in upstream). `None`: ICMP only.
+    pub fn tcp_port(&self) -> Option<u16> {
+        self.tcp_port
+    }
+
+    #[must_use]
+    pub fn with_tcp_port(self, tcp_port: Option<u16>) -> Self {
+        Self { tcp_port, ..self }
+    }
+
+    /// Validates a typed or stored TCP port; 0 turns TCP off.
+    ///
+    /// # Errors
+    /// [`OptionsError::TcpPort`] outside `0..=65535`.
+    pub fn parse_tcp_port(value: i64) -> Result<Option<u16>, OptionsError> {
+        u16::try_from(value).map(|p| (p != 0).then_some(p)).map_err(|_| OptionsError::TcpPort(value))
+    }
+
+    /// The Options dialog's text for the TCP port: empty when off.
+    pub fn tcp_port_text(&self) -> String {
+        self.tcp_port.map(|p| p.to_string()).unwrap_or_default()
+    }
+
     /// The same options tracing over `ip_version`.
     #[must_use]
     pub fn with_ip_version(self, ip_version: IpVersion) -> Self {
@@ -214,6 +243,9 @@ impl Options {
         if let Some(first) = cmd.first_hop.and_then(|v| Self::parse_first_hop(v.into()).ok()) {
             o.first_hop = first;
         }
+        if let Some(port) = cmd.tcp_port.and_then(|v| Self::parse_tcp_port(v.into()).ok()) {
+            o.tcp_port = port;
+        }
         o
     }
 }
@@ -221,6 +253,27 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tcp_is_off_by_default_and_0_turns_it_off() {
+        assert_eq!(Options::default().tcp_port(), None);
+        assert_eq!(Options::parse_tcp_port(443), Ok(Some(443)));
+        assert_eq!(Options::parse_tcp_port(0), Ok(None));
+        assert_eq!(Options::parse_tcp_port(65_536), Err(OptionsError::TcpPort(65_536)));
+        assert_eq!(Options::parse_tcp_port(-1), Err(OptionsError::TcpPort(-1)));
+        assert_eq!(Options::default().with_tcp_port(Some(80)).tcp_port_text(), "80");
+        assert_eq!(Options::default().tcp_port_text(), "");
+    }
+
+    #[test]
+    fn command_line_sets_and_clears_the_tcp_port() {
+        let on = Options::default().with_overrides(&CommandLine::parse("-P 443 host"));
+        assert_eq!(on.tcp_port(), Some(443));
+        let off = on.with_overrides(&CommandLine::parse("--tcp-port 0 host"));
+        assert_eq!(off.tcp_port(), None);
+        let bad = on.with_overrides(&CommandLine::parse("-P 99999 host"));
+        assert_eq!(bad.tcp_port(), Some(443), "invalid values keep the stored one");
+    }
 
     #[test]
     fn defaults_match_upstream() {

@@ -22,7 +22,8 @@ use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
 
 use crate::asn_lookup::lookup_as;
-use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, TxtLookup};
+use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, TcpConnector, TxtLookup};
+use crate::tcp_assist;
 
 /// Collaborators a session needs.
 #[derive(Clone)]
@@ -32,6 +33,8 @@ pub struct SessionDeps {
     pub sleeper: Arc<dyn Sleeper>,
     /// TXT queries for the optional AS lookup.
     pub txt: Arc<dyn TxtLookup>,
+    /// TCP connection attempts for TCP mode.
+    pub tcp: Arc<dyn TcpConnector>,
 }
 
 impl std::fmt::Debug for SessionDeps {
@@ -147,8 +150,19 @@ impl Worker {
         {
             sent += 1;
             let started = Instant::now();
-            let outcome =
-                self.deps.prober.probe(self.target, self.ttl, self.options.ping_size(), ECHO_TIMEOUT);
+            let size = self.options.ping_size();
+            let outcome = match self.options.tcp_port() {
+                None => self.deps.prober.probe(self.target, self.ttl, size, ECHO_TIMEOUT),
+                Some(port) => tcp_assist::probe(
+                    &self.deps.prober,
+                    &self.deps.tcp,
+                    self.target,
+                    port,
+                    self.ttl,
+                    size,
+                    ECHO_TIMEOUT,
+                ),
+            };
             if tx.send(Update::Probe(self.ttl, outcome)).is_err() {
                 break;
             }
@@ -237,7 +251,7 @@ impl Aggregator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fakes::{FakeNetwork, FakeResolver, FakeTxt, NoSleep};
+    use crate::fakes::{FakeNetwork, FakeResolver, FakeTcp, FakeTxt, NoSleep};
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
@@ -247,6 +261,7 @@ mod tests {
             resolver: Arc::new(resolver),
             sleeper: Arc::new(NoSleep),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         }
     }
 
@@ -279,6 +294,38 @@ mod tests {
         assert_eq!(t.hop(ttl(3)).address(), Some(TARGET));
         s.stop();
         wait_until("finish", || s.is_finished());
+    }
+
+    #[test]
+    fn tcp_mode_finds_a_target_that_drops_pings() {
+        // Two routers answer ICMP; the target (hop 3) drops pings but answers TCP.
+        let net =
+            FakeNetwork::route(&[([10, 0, 0, 1], 1), ([10, 0, 0, 2], 5)]).with(3, ProbeOutcome::NoReply);
+        let net = (3..=30).fold(net, |n, t| n.with(t, ProbeOutcome::NoReply));
+        let tcp = Arc::new(FakeTcp::reached_at(3, 20));
+        let d = SessionDeps { tcp: tcp.clone(), ..deps(net, FakeResolver::default()) };
+        let s = TraceSession::start(TARGET, Options::default().with_tcp_port(Some(443)), d);
+        wait_until("all three hops", || {
+            let t = s.snapshot();
+            t.visible_hops() == 3 && t.visible().iter().all(|h| h.address().is_some())
+        });
+        let t = s.snapshot();
+        assert_eq!(t.hop(ttl(1)).address(), Some(IpAddr::from([10, 0, 0, 1])));
+        assert_eq!(t.hop(ttl(3)).address(), Some(TARGET));
+        s.stop();
+        wait_until("finish", || s.is_finished());
+        assert!(tcp.ports.lock().unwrap().iter().all(|p| *p == 443));
+    }
+
+    #[test]
+    fn icmp_mode_makes_no_tcp_attempts() {
+        let tcp = Arc::new(FakeTcp::reached_at(1, 1));
+        let d = SessionDeps { tcp: tcp.clone(), ..deps(three_hop_route(), FakeResolver::default()) };
+        let s = TraceSession::start(TARGET, Options::default(), d);
+        wait_until("three hops", || s.snapshot().visible_hops() == 3);
+        s.stop();
+        wait_until("finish", || s.is_finished());
+        assert!(tcp.ports.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -435,6 +482,7 @@ mod tests {
             resolver: Arc::new(FakeResolver::default()),
             sleeper: recorder.clone(),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         };
         let s = TraceSession::start(TARGET, Options::default(), d);
         wait_until("a sleep", || !recorder.0.lock().unwrap().is_empty());
@@ -460,6 +508,7 @@ mod tests {
             resolver: Arc::new(FakeResolver::default()),
             sleeper: log.clone(),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         };
         let options = Options::new(interval_secs, 64, 128, false).unwrap();
         TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(3)).unwrap(), d).wait();
@@ -496,6 +545,7 @@ mod tests {
             resolver: Arc::new(FakeResolver::default()),
             sleeper: log.clone(),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         };
         // 20 ms interval, 30 ms probes: like a 5 s timeout with a 1 s interval.
         let options = Options::new(0.02, 64, 128, false).unwrap();
@@ -522,6 +572,7 @@ mod tests {
             resolver: resolver.clone(),
             sleeper: Arc::new(NoSleep),
             txt: Arc::new(FakeTxt::default()),
+            tcp: Arc::new(crate::fakes::FakeTcp::default()),
         };
         let t =
             TraceSession::start_cycles(TARGET, Options::default(), Cycles::from_arg(Some(500)).unwrap(), d)
