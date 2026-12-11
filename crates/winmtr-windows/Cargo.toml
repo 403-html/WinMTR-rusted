@@ -3,6 +3,7 @@ name = "winmtr-windows"
 description = "Windows adapters for WinMTR: ICMP prober, DNS resolver, registry settings, clipboard, files."
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true

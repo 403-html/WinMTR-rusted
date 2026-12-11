@@ -3,6 +3,7 @@ name = "winmtr-cli"
 description = "WinMTR-rusted command-line report: trace a host and print the statistics to the console."
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true

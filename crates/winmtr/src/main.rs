@@ -1,6 +1,6 @@
 // WinMTR-rusted - a Rust port of WinMTR.
 // Copyright (C) 2000-2011 the WinMTR authors (see NOTICE).
-// Copyright (C) 2026 the WinMTR-rusted contributors.
+// Copyright (C) 2026 Tymoteusz Stępień (403-html).
 // SPDX-License-Identifier: GPL-2.0-only
 
 //! Composition root: the only place that wires concrete adapters into the

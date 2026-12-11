@@ -17,7 +17,7 @@ fn main() {
             .set("FileDescription", "WinMTR-rusted command-line report (Rust port of WinMTR)")
             .set("OriginalFilename", "WinMTR-cli.exe")
             .set("InternalName", "WinMTR-cli")
-            .set("LegalCopyright", "GPL-2.0-only. Based on WinMTR (c) 2010-2011 Appnor MSP and contributors")
+            .set("LegalCopyright", "Copyright (C) 2026 Tymoteusz Stępień (403-html). GPL-2.0-only. Based on WinMTR (c) 2010-2011 Appnor MSP and contributors")
             .set("FileVersion", version)
             .set("ProductVersion", version);
         if let Err(e) = res.compile() {
