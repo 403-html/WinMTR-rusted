@@ -1,5 +1,6 @@
 WinMTR-rusted
 A Rust port of WinMTR.
+Copyright (C) 2026 Tymoteusz Stępień (403-html)
 
 This program is a derivative work of WinMTR v0.92
 (https://github.com/WinMTR/WinMTR-Official), which is distributed under the

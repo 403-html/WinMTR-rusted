@@ -3,6 +3,7 @@ name = "winmtr"
 description = "WinMTR-rusted: traceroute and ping in one Windows tool (Rust port of WinMTR)."
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
