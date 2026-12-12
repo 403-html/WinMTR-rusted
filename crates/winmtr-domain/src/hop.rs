@@ -4,6 +4,7 @@
 use std::net::IpAddr;
 
 use crate::asn::AsInfo;
+use crate::outcome::IcmpError;
 use crate::untrusted;
 
 /// The longest DNS name, in characters.
@@ -78,6 +79,8 @@ pub struct Hop {
     address: Option<IpAddr>,
     label: Option<String>,
     as_info: Option<AsInfo>,
+    /// The error the latest answered probe got, cleared by a reply.
+    last_error: Option<IcmpError>,
 }
 
 impl Hop {
@@ -96,6 +99,16 @@ impl Hop {
         if self.address.is_none() && !addr.is_unspecified() {
             self.address = Some(addr);
         }
+    }
+
+    /// Notes the outcome of a probe that got an answer: an ICMP error, or a reply (`None`).
+    pub fn set_last_error(&mut self, err: Option<IcmpError>) {
+        self.last_error = err;
+    }
+
+    /// Whether the hop's latest answer says the path ends here.
+    pub fn ends_path(&self) -> bool {
+        self.last_error.is_some_and(IcmpError::ends_path)
     }
 
     /// Sets the label: a resolved host name or an ICMP error text (upstream `SetName`).

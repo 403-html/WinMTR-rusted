@@ -500,7 +500,7 @@ mod tests {
     #[test]
     fn icmp_errors_label_the_hop() {
         use winmtr_domain::outcome::IcmpError;
-        let net = three_hop_route().with(2, ProbeOutcome::Error(IcmpError::DestinationNetUnreachable));
+        let net = three_hop_route().with(2, ProbeOutcome::error(IcmpError::DestinationNetUnreachable));
         let s = TraceSession::start(TARGET, Options::default(), deps(net, FakeResolver::default()));
         wait_until("label", || s.snapshot().hop(ttl(2)).display_name() == "Destination network unreachable.");
         s.stop();
@@ -551,7 +551,7 @@ mod tests {
     #[test]
     fn an_icmp_error_waits_for_the_rest_of_the_interval() {
         use winmtr_domain::outcome::IcmpError;
-        let net = FakeNetwork::default().with(1, ProbeOutcome::Error(IcmpError::PingBlocked));
+        let net = FakeNetwork::default().with(1, ProbeOutcome::error(IcmpError::PingBlocked));
         let sends = timed_run(net, Duration::from_millis(5), 1.0, 3).sends_of(1);
         assert_eq!(gaps(&sends), [SECOND, SECOND]);
     }

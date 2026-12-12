@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn hop_without_address_shows_its_label_as_comment_and_zeroes() {
         let (mut t, ttl) = table();
-        t.record(ttl, ProbeOutcome::Error(IcmpError::BadRoute));
+        t.record(ttl, ProbeOutcome::error(IcmpError::BadRoute));
         let p = HostProperties::from_hop(t.hop(ttl));
         assert_eq!((p.name.as_str(), p.ip.as_str(), p.comment.as_str()), ("", "", "Bad route."));
         assert_eq!((p.loss.as_str(), p.sent.as_str(), p.received.as_str()), ("0", "0", "0"));

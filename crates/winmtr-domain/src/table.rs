@@ -76,8 +76,15 @@ impl HopTable {
             ProbeOutcome::Reply { from, rtt_ms } => {
                 hop.stats_mut().record_reply(rtt_ms);
                 hop.discover_address(from);
+                hop.set_last_error(None);
             }
-            ProbeOutcome::Error(err) => hop.set_label(err.message()),
+            ProbeOutcome::Error { err, from } => {
+                if let Some(from) = from {
+                    hop.discover_address(from);
+                }
+                hop.set_last_error(Some(err));
+                hop.set_label(err.message());
+            }
             ProbeOutcome::NoReply => {}
         }
     }
@@ -92,10 +99,12 @@ impl HopTable {
         self.hops[ttl.index()].set_as_info(info);
     }
 
-    /// The last TTL to display and to keep probing (upstream `GetMax`).
+    /// The last TTL to display and to keep probing (upstream `GetMax`): the
+    /// target, or a hop whose latest answer says the path ends there.
     pub fn visible_hops(&self) -> usize {
         let addr = |i: usize| self.hops[i].address();
-        let mut max = (0..MAX_HOPS).find(|&i| addr(i) == Some(self.target)).map_or(MAX_HOPS, |i| i + 1);
+        let end = |i: usize| addr(i) == Some(self.target) || self.hops[i].ends_path();
+        let mut max = (0..MAX_HOPS).find(|&i| end(i)).map_or(MAX_HOPS, |i| i + 1);
         if max == MAX_HOPS {
             while max > usize::from(self.first.get())
                 && addr(max - 1).is_some()
@@ -136,6 +145,57 @@ mod tests {
         assert_eq!(Ttl::all().count(), 30);
     }
 
+    fn unreachable_from(a: [u8; 4]) -> ProbeOutcome {
+        ProbeOutcome::Error { err: IcmpError::DestinationNetUnreachable, from: Some(IpAddr::from(a)) }
+    }
+
+    #[test]
+    fn an_error_from_a_router_records_the_router() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(2), unreachable_from([10, 0, 0, 2]));
+        assert_eq!(t.hop(ttl(2)).address(), Some(IpAddr::from([10, 0, 0, 2])));
+        assert_eq!(t.hop(ttl(2)).stats().received(), 0);
+    }
+
+    #[test]
+    fn a_router_saying_unreachable_ends_the_path_there() {
+        // Router 2 has no route: it answers every TTL from 2 on with "net unreachable".
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 1));
+        for n in 2..=30 {
+            t.record(ttl(n), unreachable_from([10, 0, 0, 2]));
+        }
+        assert_eq!(t.visible_hops(), 2);
+    }
+
+    #[test]
+    fn no_route_on_this_computer_shows_one_row() {
+        let mut t = HopTable::new(TARGET);
+        for n in 1..=30 {
+            t.record(ttl(n), ProbeOutcome::Error { err: IcmpError::DestinationNetUnreachable, from: None });
+        }
+        assert_eq!(t.visible_hops(), 1);
+    }
+
+    #[test]
+    fn the_path_end_moves_on_once_the_hop_answers_again() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), reply([10, 0, 0, 1], 1));
+        t.record(ttl(2), unreachable_from([10, 0, 0, 2]));
+        t.record(ttl(3), unreachable_from([10, 0, 0, 3]));
+        assert_eq!(t.visible_hops(), 2);
+        t.record(ttl(2), reply([10, 0, 0, 2], 2));
+        assert_eq!(t.visible_hops(), 3);
+    }
+
+    #[test]
+    fn other_errors_do_not_end_the_path() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(1), ProbeOutcome::Error { err: IcmpError::PingBlocked, from: None });
+        t.record(ttl(2), ProbeOutcome::Error { err: IcmpError::GeneralFailure, from: None });
+        assert_eq!(t.visible_hops(), 30);
+    }
+
     #[test]
     fn reply_counts_sent_and_received_and_discovers_address() {
         let mut t = HopTable::new(TARGET);
@@ -169,7 +229,7 @@ mod tests {
     #[test]
     fn error_counts_sent_and_labels_the_hop() {
         let mut t = HopTable::new(TARGET);
-        t.record(ttl(3), ProbeOutcome::Error(IcmpError::DestinationHostUnreachable));
+        t.record(ttl(3), ProbeOutcome::error(IcmpError::DestinationHostUnreachable));
         let h = t.hop(ttl(3));
         assert_eq!((h.stats().sent(), h.stats().received()), (1, 0));
         assert_eq!(h.display_name(), "Destination host unreachable.");

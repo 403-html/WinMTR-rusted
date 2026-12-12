@@ -30,6 +30,18 @@ pub enum IcmpError {
 }
 
 impl IcmpError {
+    /// Whether the path goes no further: no router beyond the one that said
+    /// so can be reached (mtr ends the trace there too).
+    pub fn ends_path(self) -> bool {
+        matches!(
+            self,
+            Self::DestinationNetUnreachable
+                | Self::DestinationHostUnreachable
+                | Self::DestinationProtocolUnreachable
+                | Self::DestinationPortUnreachable
+        )
+    }
+
     /// The exact text upstream shows in the Hostname column.
     pub fn message(self) -> &'static str {
         match self {
@@ -69,10 +81,17 @@ pub fn bounded_rtt_ms(reported_ms: u32, elapsed: Duration) -> u32 {
 pub enum ProbeOutcome {
     /// Echo reply or TTL-expired-in-transit from `from` after `rtt_ms`.
     Reply { from: IpAddr, rtt_ms: u32 },
-    /// An ICMP error status was returned.
-    Error(IcmpError),
+    /// An ICMP error status was returned, by router `from` when known.
+    Error { err: IcmpError, from: Option<IpAddr> },
     /// Nothing came back before the timeout.
     NoReply,
+}
+
+impl ProbeOutcome {
+    /// An error with no known sender, e.g. refused by this computer.
+    pub fn error(err: IcmpError) -> Self {
+        Self::Error { err, from: None }
+    }
 }
 
 #[cfg(test)]

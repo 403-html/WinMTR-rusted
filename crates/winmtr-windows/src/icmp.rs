@@ -87,12 +87,13 @@ impl IcmpProber {
         }
         // SAFETY: on success the buffer starts with an ICMP_ECHO_REPLY; it is aligned (u64 storage).
         let echo = unsafe { &*reply.as_ptr().cast::<ICMP_ECHO_REPLY>() };
+        let from = IpAddr::V4(Ipv4Addr::from(echo.Address.to_ne_bytes()));
         match classify(echo.Status) {
-            StatusKind::Answer => ProbeOutcome::Reply {
-                from: IpAddr::V4(Ipv4Addr::from(echo.Address.to_ne_bytes())),
-                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
-            },
-            StatusKind::Error(err) => ProbeOutcome::Error(err),
+            StatusKind::Answer => {
+                ProbeOutcome::Reply { from, rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed) }
+            }
+            // The address is the router that sent the error.
+            StatusKind::Error(err) => ProbeOutcome::Error { err, from: Some(from) },
         }
     }
 
@@ -136,12 +137,12 @@ impl IcmpProber {
         let echo = unsafe { &*reply.as_ptr().cast::<ICMPV6_ECHO_REPLY_LH>() };
         // Copy out of the packed address before use.
         let words = echo.Address.sin6_addr;
+        let from = IpAddr::V6(sockaddr::ipv6_from_words(words));
         match classify(echo.Status) {
-            StatusKind::Answer => ProbeOutcome::Reply {
-                from: IpAddr::V6(sockaddr::ipv6_from_words(words)),
-                rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed),
-            },
-            StatusKind::Error(err) => ProbeOutcome::Error(err),
+            StatusKind::Answer => {
+                ProbeOutcome::Reply { from, rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed) }
+            }
+            StatusKind::Error(err) => ProbeOutcome::Error { err, from: Some(from) },
         }
     }
 }
@@ -150,7 +151,7 @@ impl IcmpProber {
 fn no_reply() -> ProbeOutcome {
     // SAFETY: no arguments; reads this thread's last-error value.
     let code = unsafe { GetLastError() }.0;
-    classify_failure(code).map_or(ProbeOutcome::NoReply, ProbeOutcome::Error)
+    classify_failure(code).map_or(ProbeOutcome::NoReply, ProbeOutcome::error)
 }
 
 impl Drop for IcmpProber {

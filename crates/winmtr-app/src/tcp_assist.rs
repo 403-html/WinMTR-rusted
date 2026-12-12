@@ -100,7 +100,7 @@ mod tests {
         let reached = Some(ProbeOutcome::Reply { from: TARGET, rtt_ms: 12 });
         assert_eq!(decide(TARGET, None, Some(REACHED)), reached);
         assert_eq!(decide(TARGET, Some(ProbeOutcome::NoReply), Some(REACHED)), reached);
-        let err = ProbeOutcome::Error(IcmpError::DestinationHostUnreachable);
+        let err = ProbeOutcome::error(IcmpError::DestinationHostUnreachable);
         assert_eq!(decide(TARGET, Some(err), Some(REACHED)), reached);
     }
 
@@ -114,7 +114,7 @@ mod tests {
     fn otherwise_both_answers_are_needed_and_icmp_says_why() {
         assert_eq!(decide(TARGET, Some(ProbeOutcome::NoReply), None), None);
         assert_eq!(decide(TARGET, None, Some(TcpOutcome::NoAnswer)), None);
-        let err = ProbeOutcome::Error(IcmpError::DestinationNetUnreachable);
+        let err = ProbeOutcome::error(IcmpError::DestinationNetUnreachable);
         assert_eq!(decide(TARGET, Some(err), Some(TcpOutcome::NoAnswer)), Some(err));
     }
 
