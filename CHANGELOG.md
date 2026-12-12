@@ -6,6 +6,15 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Changed
+- Hops beyond the target check once a second whether the path has grown, also at
+  intervals below 1 s.
+
+### Fixed
+- Tracing no longer uses up to a fifth of a processor core at a 0.1 s interval (and up
+  to 4 % at 1 s); it is back to about 2-3 % and under 1 %. The 1.4.0 Stop signal made the waiting hops wake each
+  other hundreds of times per interval.
+
 ## [1.4.0] - 2026-12-12
 
 Steadier, more accurate probing: jitter and standard deviation per hop, a Stop that
