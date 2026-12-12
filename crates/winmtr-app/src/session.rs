@@ -550,7 +550,7 @@ mod tests {
         struct Slow;
         impl Prober for Slow {
             fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
-                std::thread::sleep(Duration::from_millis(30));
+                std::thread::sleep(Duration::from_millis(150));
                 ProbeOutcome::NoReply
             }
         }
@@ -562,8 +562,8 @@ mod tests {
             txt: Arc::new(FakeTxt::default()),
             tcp: Arc::new(crate::fakes::FakeTcp::default()),
         };
-        // 20 ms interval, 30 ms probes: like a 5 s timeout with a 1 s interval.
-        let options = Options::new(0.02, 64, 128, false).unwrap();
+        // 100 ms interval, 150 ms probes: like a 5 s timeout with a 1 s interval.
+        let options = Options::new(0.1, 64, 128, false).unwrap();
         TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(2)).unwrap(), d).wait();
         assert_eq!(*log.0.lock().unwrap(), Vec::<Duration>::new());
     }

@@ -12,6 +12,11 @@ pub const MAX_PING_SIZE: u16 = 8192;
 /// Bounds accepted for the LRU history length.
 pub const MAX_LRU_RANGE: std::ops::RangeInclusive<u32> = 1..=10_000;
 
+/// The shortest interval: with 0, probes go back to back as fast as hops
+/// answer, which floods the path and trips routers' ICMP rate limits.
+pub const MIN_INTERVAL_MS: u32 = 100;
+const MIN_INTERVAL_SECS: f64 = 0.1;
+
 /// Validated options. Construct with [`Options::new`]; invalid values cannot exist.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
@@ -39,7 +44,7 @@ impl fmt::Display for OptionsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Interval(v) => {
-                write!(f, "Interval must be between 0 and 3600 seconds (got {v}).")
+                write!(f, "Interval must be between 0.1 and 3600 seconds (got {v}).")
             }
             Self::PingSize(v) => {
                 write!(f, "Ping size must be between 0 and {MAX_PING_SIZE} bytes (got {v}).")
@@ -86,7 +91,7 @@ impl Options {
         max_lru: i64,
         resolve_names: bool,
     ) -> Result<Self, OptionsError> {
-        if !(0.0..=3600.0).contains(&interval_secs) {
+        if !(MIN_INTERVAL_SECS..=3600.0).contains(&interval_secs) {
             return Err(OptionsError::Interval(interval_secs));
         }
         let ping_size = u16::try_from(ping_size)
@@ -126,7 +131,7 @@ impl Options {
         if interval_ms > 3_600_000 {
             return Err(OptionsError::Interval(f64::from(interval_ms) / 1000.0));
         }
-        o.interval_ms = interval_ms;
+        o.interval_ms = interval_ms.max(MIN_INTERVAL_MS);
         Ok(o)
     }
 
@@ -301,10 +306,29 @@ mod tests {
 
     #[test]
     fn stored_milliseconds_round_trip_exactly() {
-        for ms in [0, 1, 999, 4349, 3_600_000] {
+        for ms in [100, 999, 4349, 3_600_000] {
             assert_eq!(Options::from_stored(ms, 64, 128, true).unwrap().interval_ms(), ms);
         }
         assert!(Options::from_stored(3_600_001, 64, 128, true).is_err());
+    }
+
+    #[test]
+    fn intervals_below_a_tenth_of_a_second_are_refused() {
+        // 0 s would send probes back to back, as fast as hops answer.
+        assert_eq!(Options::new(0.0, 64, 128, true), Err(OptionsError::Interval(0.0)));
+        assert_eq!(Options::new(0.099, 64, 128, true), Err(OptionsError::Interval(0.099)));
+        assert_eq!(Options::new(0.1, 64, 128, true).unwrap().interval_ms(), 100);
+        assert_eq!(
+            OptionsError::Interval(0.0).to_string(),
+            "Interval must be between 0.1 and 3600 seconds (got 0)."
+        );
+    }
+
+    #[test]
+    fn stored_intervals_below_the_minimum_are_raised_to_it() {
+        for ms in [0, 1, 99] {
+            assert_eq!(Options::from_stored(ms, 64, 128, true).unwrap().interval_ms(), 100);
+        }
     }
 
     #[test]
@@ -318,7 +342,7 @@ mod tests {
 
     #[test]
     fn accepts_boundaries() {
-        assert!(Options::new(0.0, 0, 1, false).is_ok());
+        assert!(Options::new(0.1, 0, 1, false).is_ok());
         assert!(Options::new(3600.0, 8192, 10_000, true).is_ok());
     }
 
