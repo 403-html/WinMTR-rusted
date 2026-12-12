@@ -6,6 +6,11 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Fixed
+- Closing the window during or after a trace no longer crashes WinMTR on the way out
+  (the window vanished, but Windows logged a crash). It tried to redraw the table on
+  the closed window.
+
 ## [1.4.1] - 2026-12-12
 
 Tracing is light on the processor again.
