@@ -6,6 +6,10 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-12
+
+Tracing is light on the processor again.
+
 ### Changed
 - Hops beyond the target check once a second whether the path has grown, also at
   intervals below 1 s.
@@ -177,7 +181,8 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.3...v1.3.0
 [1.2.3]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.2...v1.2.3
