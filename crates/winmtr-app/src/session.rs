@@ -24,6 +24,7 @@ use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
 use crate::asn_lookup::lookup_as;
 use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, StopSignal, TcpConnector, TxtLookup};
 use crate::tcp_assist;
+use crate::threads;
 
 /// Collaborators a session needs.
 #[derive(Clone)]
@@ -112,10 +113,10 @@ impl TraceSession {
                 deps: deps.clone(),
             };
             let tx = tx.clone();
-            std::thread::spawn(move || worker.run(&tx));
+            threads::spawn(format!("probe ttl {}", ttl.get()), move || worker.run(&tx));
         }
         let aggregator = Aggregator { shared: Arc::clone(&shared), deps, options, tx, workers };
-        let handle = std::thread::spawn(move || aggregator.run(&rx));
+        let handle = threads::spawn("trace aggregator".into(), move || aggregator.run(&rx));
         Self { shared, aggregator: Some(handle) }
     }
 
@@ -269,7 +270,7 @@ impl Aggregator {
         if self.options.resolve_names() {
             let resolver = Arc::clone(&self.deps.resolver);
             let tx = self.tx.clone();
-            std::thread::spawn(move || {
+            threads::spawn(format!("dns ttl {}", ttl.get()), move || {
                 let _ = tx.send(Update::Name(ttl, resolver.reverse(addr)));
             });
             started += 1;
@@ -277,7 +278,7 @@ impl Aggregator {
         if self.options.as_lookup() && is_public(addr) {
             let txt = Arc::clone(&self.deps.txt);
             let tx = self.tx.clone();
-            std::thread::spawn(move || {
+            threads::spawn(format!("as ttl {}", ttl.get()), move || {
                 let _ = tx.send(Update::As(ttl, lookup_as(txt.as_ref(), addr)));
             });
             started += 1;
@@ -377,6 +378,28 @@ mod tests {
         #[allow(clippy::naive_bytecount)] // a handful of test values
         let at = |n: u8| ttls.iter().filter(|t| **t == n).count();
         assert_eq!((at(1), at(2), at(3)), (1, 1, 5), "{ttls:?}");
+    }
+
+    #[test]
+    fn worker_threads_are_named_after_their_ttl() {
+        #[derive(Default)]
+        struct Names(std::sync::Mutex<Vec<String>>);
+        impl Prober for Names {
+            fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                self.0.lock().unwrap().push(name);
+                ProbeOutcome::NoReply
+            }
+        }
+        let names = Arc::new(Names::default());
+        let d =
+            SessionDeps { prober: names.clone(), ..deps(FakeNetwork::default(), FakeResolver::default()) };
+        TraceSession::start_cycles(TARGET, Options::default(), Cycles::from_arg(Some(1)).unwrap(), d).wait();
+        let mut seen = names.0.lock().unwrap().clone();
+        seen.sort();
+        let mut expected: Vec<String> = (1..=30).map(|t| format!("probe ttl {t}")).collect();
+        expected.sort();
+        assert_eq!(seen, expected);
     }
 
     #[test]
