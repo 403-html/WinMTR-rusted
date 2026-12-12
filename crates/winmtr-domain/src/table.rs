@@ -83,7 +83,6 @@ impl HopTable {
                     hop.discover_address(from);
                 }
                 hop.set_last_error(Some(err));
-                hop.set_label(err.message());
             }
             ProbeOutcome::NoReply => {}
         }
@@ -194,6 +193,35 @@ mod tests {
         t.record(ttl(1), ProbeOutcome::Error { err: IcmpError::PingBlocked, from: None });
         t.record(ttl(2), ProbeOutcome::Error { err: IcmpError::GeneralFailure, from: None });
         assert_eq!(t.visible_hops(), 30);
+    }
+
+    #[test]
+    fn a_passing_error_does_not_replace_the_host_name_for_good() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(2), reply([10, 0, 0, 2], 3));
+        t.set_label(ttl(2), "core.example");
+        t.record(ttl(2), unreachable_from([10, 0, 0, 2]));
+        assert_eq!(t.hop(ttl(2)).display_name(), "Destination network unreachable.");
+        t.record(ttl(2), reply([10, 0, 0, 2], 3));
+        assert_eq!(t.hop(ttl(2)).display_name(), "core.example");
+    }
+
+    #[test]
+    fn an_early_error_gives_way_to_the_address_when_no_name_resolves() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(2), ProbeOutcome::error(IcmpError::DestinationHostUnreachable));
+        t.record(ttl(2), reply([10, 0, 0, 2], 3));
+        assert_eq!(t.hop(ttl(2)).display_name(), "10.0.0.2");
+    }
+
+    #[test]
+    fn a_name_resolved_during_an_error_shows_once_the_hop_answers() {
+        let mut t = HopTable::new(TARGET);
+        t.record(ttl(2), unreachable_from([10, 0, 0, 2]));
+        t.set_label(ttl(2), "core.example");
+        assert_eq!(t.hop(ttl(2)).display_name(), "Destination network unreachable.");
+        t.record(ttl(2), reply([10, 0, 0, 2], 3));
+        assert_eq!(t.hop(ttl(2)).display_name(), "core.example");
     }
 
     #[test]

@@ -40,9 +40,11 @@ impl HostProperties {
         Self {
             name: hop.display_name(),
             ip: addr.to_string(),
-            comment: hop
-                .as_info()
-                .map_or_else(|| "Host alive.".into(), |a| format!("Host alive. {}", a.full())),
+            comment: match (hop.last_error(), hop.as_info()) {
+                (Some(err), _) => err.message().into(),
+                (None, None) => "Host alive.".into(),
+                (None, Some(a)) => format!("Host alive. {}", a.full()),
+            },
             loss: s.loss_percent().to_string(),
             sent: s.sent().to_string(),
             received: s.received().to_string(),
@@ -89,6 +91,16 @@ mod tests {
                 worst: "8.0".into(),
             }
         );
+    }
+
+    #[test]
+    fn router_reporting_an_error_shows_the_error_as_comment() {
+        let (mut t, ttl) = table();
+        let from = Some(IpAddr::from([10, 0, 0, 1]));
+        t.record(ttl, ProbeOutcome::Error { err: IcmpError::DestinationNetUnreachable, from });
+        let p = HostProperties::from_hop(t.hop(ttl));
+        assert_eq!(p.ip, "10.0.0.1");
+        assert_eq!(p.comment, "Destination network unreachable.");
     }
 
     #[test]

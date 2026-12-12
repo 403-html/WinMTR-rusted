@@ -111,7 +111,7 @@ impl Hop {
         self.last_error.is_some_and(IcmpError::ends_path)
     }
 
-    /// Sets the label: a resolved host name or an ICMP error text (upstream `SetName`).
+    /// Sets the label: a resolved host name (upstream `SetName`).
     pub fn set_label(&mut self, label: impl Into<String>) {
         self.label = Some(untrusted::clean(&label.into(), MAX_LABEL_CHARS));
     }
@@ -127,7 +127,12 @@ impl Hop {
 
     /// Upstream `GetName`: label if set, else dotted address, else empty.
     /// With a known AS it is prefixed like mtr's `-z`: `AS13335 one.one.one.one`.
+    /// While the hop's latest answer is an ICMP error, its text is shown
+    /// instead (upstream kept it for good, hiding the name).
     pub fn display_name(&self) -> String {
+        if let Some(err) = self.last_error {
+            return err.message().to_owned();
+        }
         let name = match (&self.label, self.address) {
             (Some(label), _) if !label.is_empty() => label.clone(),
             (_, Some(addr)) => addr.to_string(),
@@ -137,6 +142,11 @@ impl Hop {
             Some(info) if !name.is_empty() => format!("{} {name}", info.label()),
             _ => name,
         }
+    }
+
+    /// The ICMP error of the latest answered probe, if it was one.
+    pub fn last_error(&self) -> Option<IcmpError> {
+        self.last_error
     }
 }
 
