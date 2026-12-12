@@ -172,6 +172,7 @@ impl Worker {
         // all send at the same instant.
         let mut due = clock.now() + self.phase;
         let mut sent = 0_u32;
+        let mut router_answered = false;
         loop {
             if let Some(wait) = due.checked_duration_since(clock.now()).filter(|w| !w.is_zero()) {
                 self.deps.sleeper.sleep(wait, &self.shared.stop);
@@ -190,7 +191,11 @@ impl Worker {
             }
             sent += 1;
             let size = self.options.ping_size();
-            let outcome = match self.options.tcp_port() {
+            // Where a router answered last time, a SYN would only expire there
+            // too: Windows never reports that, and it costs the router a second
+            // time-exceeded message that rate limits may take from the echo.
+            let tcp_port = self.options.tcp_port().filter(|_| !router_answered);
+            let outcome = match tcp_port {
                 None => self.deps.prober.probe(self.target, self.ttl, size, ECHO_TIMEOUT),
                 Some(port) => tcp_assist::probe(
                     &self.deps.prober,
@@ -202,6 +207,7 @@ impl Worker {
                     ECHO_TIMEOUT,
                 ),
             };
+            router_answered = matches!(outcome, ProbeOutcome::Reply { from, .. } if from != self.target);
             if tx.send(Update::Probe(self.ttl, outcome)).is_err()
                 || self.cycles.is_some_and(|max| sent >= max)
             {
@@ -354,6 +360,23 @@ mod tests {
         s.stop();
         wait_until("finish", || s.is_finished());
         assert!(tcp.ports.lock().unwrap().iter().all(|p| *p == 443));
+    }
+
+    #[test]
+    fn tcp_mode_sends_no_syn_where_a_router_answers() {
+        // A SYN expiring at a router costs it a second time-exceeded per
+        // interval, which rate limits can take out of the echo's answer.
+        let net = FakeNetwork::route(&[([10, 0, 0, 1], 1), ([10, 0, 0, 2], 5)]);
+        let net = (3..=30).fold(net, |n, t| n.with(t, ProbeOutcome::NoReply));
+        let tcp = Arc::new(FakeTcp::reached_at(3, 20));
+        let d = SessionDeps { tcp: tcp.clone(), ..deps(net, FakeResolver::default()) };
+        let options = Options::default().with_tcp_port(Some(443));
+        let t = TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(5)).unwrap(), d).wait();
+        assert_eq!(t.hop(ttl(3)).address(), Some(TARGET));
+        let ttls = tcp.ttls.lock().unwrap().clone();
+        #[allow(clippy::naive_bytecount)] // a handful of test values
+        let at = |n: u8| ttls.iter().filter(|t| **t == n).count();
+        assert_eq!((at(1), at(2), at(3)), (1, 1, 5), "{ttls:?}");
     }
 
     #[test]

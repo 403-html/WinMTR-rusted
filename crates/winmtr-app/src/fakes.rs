@@ -64,6 +64,8 @@ pub struct FakeTcp {
     /// The TTL the target is at; `None`: never answers.
     pub reached_at: Option<(u8, u32)>,
     pub ports: std::sync::Mutex<Vec<u16>>,
+    /// The TTL of every attempt, in order.
+    pub ttls: std::sync::Mutex<Vec<u8>>,
 }
 
 impl FakeTcp {
@@ -82,6 +84,7 @@ impl TcpConnector for FakeTcp {
         _cancel: &std::sync::atomic::AtomicBool,
     ) -> TcpOutcome {
         self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(port);
+        self.ttls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(ttl.get());
         match self.reached_at {
             Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_ms },
             _ => TcpOutcome::NoAnswer,
