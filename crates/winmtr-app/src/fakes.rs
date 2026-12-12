@@ -3,12 +3,15 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
 
-use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TcpConnector, TcpOutcome, TxtLookup};
+use crate::ports::{
+    Prober, ResolveError, Resolver, Sleeper, StopSignal, TcpConnector, TcpOutcome, TxtLookup,
+};
 
 /// A network where each TTL always yields the same outcome.
 #[derive(Debug, Clone, Default)]
@@ -24,7 +27,10 @@ impl FakeNetwork {
         for ttl in Ttl::all() {
             let i = usize::from(ttl.get() - 1).min(hops.len().saturating_sub(1));
             if let Some((addr, rtt_ms)) = hops.get(i) {
-                by_ttl.insert(ttl.get(), ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_ms: *rtt_ms });
+                by_ttl.insert(
+                    ttl.get(),
+                    ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_us: rtt_ms * 1000 },
+                );
             }
         }
         Self { by_ttl, no_ipv6: false }
@@ -61,6 +67,8 @@ pub struct FakeTcp {
     /// The TTL the target is at; `None`: never answers.
     pub reached_at: Option<(u8, u32)>,
     pub ports: std::sync::Mutex<Vec<u16>>,
+    /// The TTL of every attempt, in order.
+    pub ttls: std::sync::Mutex<Vec<u8>>,
 }
 
 impl FakeTcp {
@@ -79,8 +87,9 @@ impl TcpConnector for FakeTcp {
         _cancel: &std::sync::atomic::AtomicBool,
     ) -> TcpOutcome {
         self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(port);
+        self.ttls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(ttl.get());
         match self.reached_at {
-            Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_ms },
+            Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_us: rtt_ms * 1000 },
             _ => TcpOutcome::NoAnswer,
         }
     }
@@ -146,12 +155,113 @@ impl TxtLookup for FakeTxt {
     }
 }
 
-/// A sleeper that returns immediately.
+/// Virtual time with one timeline per thread: only that thread's sleeps and
+/// [`advance`](Self::advance) calls move it. Workers run independently, so
+/// this gives each worker exact, repeatable timing.
+#[derive(Debug)]
+pub struct VirtualClock {
+    base: Instant,
+    per_thread: Mutex<HashMap<std::thread::ThreadId, Duration>>,
+}
+
+impl Default for VirtualClock {
+    fn default() -> Self {
+        Self { base: Instant::now(), per_thread: Mutex::default() }
+    }
+}
+
+impl VirtualClock {
+    /// Moves the calling thread's time forward.
+    pub fn advance(&self, d: Duration) {
+        let mut map = self.per_thread.lock().unwrap_or_else(PoisonError::into_inner);
+        *map.entry(std::thread::current().id()).or_default() += d;
+    }
+
+    /// The calling thread's virtual time since the clock was made.
+    pub fn elapsed(&self) -> Duration {
+        let map = self.per_thread.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(&std::thread::current().id()).copied().unwrap_or_default()
+    }
+}
+
+impl Sleeper for VirtualClock {
+    fn sleep(&self, duration: Duration, _stop: &StopSignal) {
+        self.advance(duration);
+        // Real time passes a little too, so other threads get to run.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    fn now(&self) -> Instant {
+        self.base + self.elapsed()
+    }
+}
+
+/// A [`FakeNetwork`] whose probes take `takes` of virtual time; records when
+/// (in the sending thread's virtual time) each TTL sent.
+#[derive(Debug)]
+pub struct TimedNetwork {
+    pub clock: Arc<VirtualClock>,
+    pub net: FakeNetwork,
+    pub takes: Duration,
+    pub sends: Mutex<Vec<(u8, Duration)>>,
+}
+
+impl TimedNetwork {
+    pub fn new(clock: Arc<VirtualClock>, net: FakeNetwork, takes: Duration) -> Self {
+        Self { clock, net, takes, sends: Mutex::default() }
+    }
+
+    /// Send times of one TTL, in order.
+    pub fn sends_of(&self, ttl: u8) -> Vec<Duration> {
+        let sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
+        sends.iter().filter(|(t, _)| *t == ttl).map(|(_, at)| *at).collect()
+    }
+}
+
+impl Prober for TimedNetwork {
+    fn probe(&self, target: IpAddr, ttl: Ttl, size: u16, timeout: Duration) -> ProbeOutcome {
+        self.sends.lock().unwrap_or_else(PoisonError::into_inner).push((ttl.get(), self.clock.elapsed()));
+        self.clock.advance(self.takes);
+        self.net.probe(target, ttl, size, timeout)
+    }
+}
+
+/// A network where each TTL plays a script of outcomes, then repeats its last one.
+#[derive(Debug, Default)]
+pub struct ScriptedNetwork {
+    scripts: Mutex<HashMap<u8, std::collections::VecDeque<ProbeOutcome>>>,
+}
+
+impl ScriptedNetwork {
+    /// TTL `ttl` answers `outcome` `times` times, after what it was given before.
+    #[must_use]
+    pub fn then(self, ttl: u8, outcome: ProbeOutcome, times: usize) -> Self {
+        let mut scripts = self.scripts.lock().unwrap_or_else(PoisonError::into_inner);
+        scripts.entry(ttl).or_default().extend(std::iter::repeat_n(outcome, times));
+        drop(scripts);
+        self
+    }
+}
+
+impl Prober for ScriptedNetwork {
+    fn probe(&self, _target: IpAddr, ttl: Ttl, _size: u16, _timeout: Duration) -> ProbeOutcome {
+        std::thread::sleep(Duration::from_millis(1));
+        let mut scripts = self.scripts.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(script) = scripts.get_mut(&ttl.get()) else { return ProbeOutcome::NoReply };
+        if script.len() > 1 { script.pop_front() } else { script.front().copied() }
+            .unwrap_or(ProbeOutcome::NoReply)
+    }
+}
+
+/// A sleeper that returns almost at once.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoSleep;
 
 impl Sleeper for NoSleep {
-    fn sleep(&self, _duration: Duration) {}
+    fn sleep(&self, _duration: Duration, _stop: &StopSignal) {
+        // Real time passes a little, so waiting loops do not spin.
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 use std::cell::RefCell;

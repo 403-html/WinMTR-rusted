@@ -4,20 +4,27 @@
 use std::net::IpAddr;
 
 use crate::asn::AsInfo;
+use crate::outcome::IcmpError;
 use crate::untrusted;
 
 /// The longest DNS name, in characters.
 const MAX_LABEL_CHARS: usize = 253;
 
-/// Round-trip statistics for one hop, in whole milliseconds as upstream.
+/// Round-trip statistics for one hop. Times are kept in microseconds and
+/// shown in whole milliseconds, truncated, as upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HopStats {
     sent: u32,
     received: u32,
-    total_ms: u64,
-    last_ms: u32,
-    best_ms: u32,
-    worst_ms: u32,
+    total_us: u64,
+    last_us: u32,
+    best_us: u32,
+    worst_us: u32,
+    /// Sum of squared RTTs, for the standard deviation (exact in integers).
+    total_sq_us: u128,
+    /// Sum and largest of |rtt - previous rtt| over consecutive answers.
+    jitter_total_us: u64,
+    jitter_max_us: u32,
 }
 
 impl HopStats {
@@ -26,14 +33,20 @@ impl HopStats {
         self.sent = self.sent.saturating_add(1);
     }
 
-    /// A probe was answered with `rtt_ms` (upstream `SetLast`, `SetBest`, `AddReturned`).
-    pub fn record_reply(&mut self, rtt_ms: u32) {
-        self.last_ms = rtt_ms;
-        self.total_ms = self.total_ms.saturating_add(u64::from(rtt_ms));
-        if self.received == 0 || rtt_ms < self.best_ms {
-            self.best_ms = rtt_ms;
+    /// A probe was answered after `rtt_us` (upstream `SetLast`, `SetBest`, `AddReturned`).
+    pub fn record_reply(&mut self, rtt_us: u32) {
+        if self.received > 0 {
+            let jitter = rtt_us.abs_diff(self.last_us);
+            self.jitter_total_us = self.jitter_total_us.saturating_add(u64::from(jitter));
+            self.jitter_max_us = self.jitter_max_us.max(jitter);
         }
-        self.worst_ms = self.worst_ms.max(rtt_ms);
+        self.total_sq_us = self.total_sq_us.saturating_add(u128::from(rtt_us).pow(2));
+        self.last_us = rtt_us;
+        self.total_us = self.total_us.saturating_add(u64::from(rtt_us));
+        if self.received == 0 || rtt_us < self.best_us {
+            self.best_us = rtt_us;
+        }
+        self.worst_us = self.worst_us.max(rtt_us);
         self.received = self.received.saturating_add(1);
     }
 
@@ -43,22 +56,59 @@ impl HopStats {
     pub fn received(&self) -> u32 {
         self.received
     }
-    pub fn last_ms(&self) -> u32 {
-        self.last_ms
+    pub fn last_us(&self) -> u32 {
+        self.last_us
     }
-    pub fn best_ms(&self) -> u32 {
-        self.best_ms
+    pub fn best_us(&self) -> u32 {
+        self.best_us
     }
-    pub fn worst_ms(&self) -> u32 {
-        self.worst_ms
+    pub fn worst_us(&self) -> u32 {
+        self.worst_us
     }
-
-    /// Integer average (upstream `GetAvg`): `total / received`, 0 when nothing came back.
-    pub fn avg_ms(&self) -> u32 {
+    /// Mean of the answered probes, 0 when nothing came back.
+    pub fn avg_us(&self) -> u32 {
         if self.received == 0 {
             return 0;
         }
-        u32::try_from(self.total_ms / u64::from(self.received)).unwrap_or(u32::MAX)
+        u32::try_from(self.total_us / u64::from(self.received)).unwrap_or(u32::MAX)
+    }
+
+    /// Sample standard deviation of the answered probes; 0 below two answers.
+    pub fn stdev_us(&self) -> u32 {
+        let n = u128::from(self.received);
+        if n < 2 {
+            return 0;
+        }
+        let sum = u128::from(self.total_us);
+        let spread = (n * self.total_sq_us).saturating_sub(sum * sum) / (n * (n - 1));
+        u32::try_from(spread.isqrt()).unwrap_or(u32::MAX)
+    }
+
+    /// Mean change between consecutive answers (mtr's Javg); 0 below two answers.
+    pub fn jitter_avg_us(&self) -> u32 {
+        if self.received < 2 {
+            return 0;
+        }
+        u32::try_from(self.jitter_total_us / u64::from(self.received - 1)).unwrap_or(u32::MAX)
+    }
+
+    /// Largest change between consecutive answers (mtr's Jmax).
+    pub fn jitter_max_us(&self) -> u32 {
+        self.jitter_max_us
+    }
+
+    pub fn last_ms(&self) -> u32 {
+        self.last_us / 1000
+    }
+    pub fn best_ms(&self) -> u32 {
+        self.best_us / 1000
+    }
+    pub fn worst_ms(&self) -> u32 {
+        self.worst_us / 1000
+    }
+    /// Integer average (upstream `GetAvg`), now over microseconds: 0 when nothing came back.
+    pub fn avg_ms(&self) -> u32 {
+        self.avg_us() / 1000
     }
 
     /// Integer loss (upstream `GetPercent`): `100 - 100 * received / sent`, 0 when nothing sent.
@@ -78,6 +128,8 @@ pub struct Hop {
     address: Option<IpAddr>,
     label: Option<String>,
     as_info: Option<AsInfo>,
+    /// The error the latest answered probe got, cleared by a reply.
+    last_error: Option<IcmpError>,
 }
 
 impl Hop {
@@ -98,7 +150,17 @@ impl Hop {
         }
     }
 
-    /// Sets the label: a resolved host name or an ICMP error text (upstream `SetName`).
+    /// Notes the outcome of a probe that got an answer: an ICMP error, or a reply (`None`).
+    pub fn set_last_error(&mut self, err: Option<IcmpError>) {
+        self.last_error = err;
+    }
+
+    /// Whether the hop's latest answer says the path ends here.
+    pub fn ends_path(&self) -> bool {
+        self.last_error.is_some_and(IcmpError::ends_path)
+    }
+
+    /// Sets the label: a resolved host name (upstream `SetName`).
     pub fn set_label(&mut self, label: impl Into<String>) {
         self.label = Some(untrusted::clean(&label.into(), MAX_LABEL_CHARS));
     }
@@ -114,7 +176,12 @@ impl Hop {
 
     /// Upstream `GetName`: label if set, else dotted address, else empty.
     /// With a known AS it is prefixed like mtr's `-z`: `AS13335 one.one.one.one`.
+    /// While the hop's latest answer is an ICMP error, its text is shown
+    /// instead (upstream kept it for good, hiding the name).
     pub fn display_name(&self) -> String {
+        if let Some(err) = self.last_error {
+            return err.message().to_owned();
+        }
         let name = match (&self.label, self.address) {
             (Some(label), _) if !label.is_empty() => label.clone(),
             (_, Some(addr)) => addr.to_string(),
@@ -124,6 +191,11 @@ impl Hop {
             Some(info) if !name.is_empty() => format!("{} {name}", info.label()),
             _ => name,
         }
+    }
+
+    /// The ICMP error of the latest answered probe, if it was one.
+    pub fn last_error(&self) -> Option<IcmpError> {
+        self.last_error
     }
 }
 
@@ -135,11 +207,54 @@ mod tests {
         let mut s = HopStats::default();
         for r in replies {
             s.record_sent();
-            if let Some(rtt) = r {
-                s.record_reply(*rtt);
+            if let Some(rtt_ms) = r {
+                s.record_reply(rtt_ms * 1000);
             }
         }
         s
+    }
+
+    #[test]
+    fn sub_millisecond_replies_keep_their_microseconds() {
+        let mut s = HopStats::default();
+        for us in [400, 600] {
+            s.record_sent();
+            s.record_reply(us);
+        }
+        assert_eq!((s.last_us(), s.best_us(), s.worst_us(), s.avg_us()), (600, 400, 600, 500));
+        assert_eq!((s.last_ms(), s.avg_ms()), (0, 0));
+    }
+
+    #[test]
+    fn average_is_taken_over_microseconds_then_truncated() {
+        let mut s = HopStats::default();
+        for us in [1_500, 2_600] {
+            s.record_sent();
+            s.record_reply(us);
+        }
+        // Whole-millisecond samples (1 and 2) averaged to 1; the true mean is 2.05 ms.
+        assert_eq!(s.avg_ms(), 2);
+    }
+
+    #[test]
+    fn standard_deviation_is_the_sample_one() {
+        let s = stats_after(&[Some(10), Some(20), None, Some(30)]);
+        assert_eq!(s.stdev_us(), 10_000);
+        assert_eq!(stats_after(&[Some(10), Some(10)]).stdev_us(), 0);
+    }
+
+    #[test]
+    fn standard_deviation_needs_two_answers() {
+        assert_eq!(stats_after(&[Some(10)]).stdev_us(), 0);
+        assert_eq!(HopStats::default().stdev_us(), 0);
+    }
+
+    #[test]
+    fn jitter_is_the_change_between_consecutive_answers() {
+        // Like mtr's Javg and Jmax; a lost probe in between does not reset it.
+        let s = stats_after(&[Some(10), Some(30), None, Some(20)]);
+        assert_eq!((s.jitter_avg_us(), s.jitter_max_us()), (15_000, 20_000));
+        assert_eq!(stats_after(&[Some(10)]).jitter_avg_us(), 0);
     }
 
     #[test]
@@ -199,8 +314,8 @@ mod tests {
     fn counters_saturate_instead_of_wrapping() {
         let mut s = HopStats { sent: u32::MAX, received: u32::MAX - 1, ..HopStats::default() };
         s.record_sent();
-        s.record_reply(5);
-        s.record_reply(5);
+        s.record_reply(5_000);
+        s.record_reply(5_000);
         assert_eq!((s.sent(), s.received()), (u32::MAX, u32::MAX));
         assert_eq!(s.loss_percent(), 0);
     }

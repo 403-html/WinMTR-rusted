@@ -11,7 +11,7 @@ screen in the running app.
 |---|---|---|
 | ICMP echo via `IcmpSendEcho`, no admin rights | `winmtr-windows::icmp` | Unit (loopback), Live |
 | One worker per TTL 1..30, DF flag, payload of spaces, 5 s timeout | `winmtr-app::session`, `icmp` | Unit |
-| Sleep `interval - rtt` after an answer; after no answer, sleep what is left of the interval (upstream: none, see below) | `session::Worker` | Unit |
+| One probe per hop per interval, each due one interval after the last (upstream: sleep `interval - rtt` after an answer, none after no answer; see below) | `session::Worker` | Unit |
 | `IP_SUCCESS` / `IP_TTL_EXPIRED_TRANSIT` count as replies; 18 error texts | `icmp_status`, `outcome` | Unit |
 | Visible hops: stop at target, else trim trailing repeats | `table::visible_hops` | Unit (incl. quirk at TTL 30) |
 | Workers beyond the last visible hop stop | `session` | Unit |
@@ -90,6 +90,32 @@ cadence is unchanged: one probe per hop per interval, none skipped.
   inject markup into an exported page. They are escaped now.
 - **IPv6 target without an IPv6 stack** showed 30 empty rows; it is now refused
   with "IPv6 is not available on this computer.".
+
+## Bug fixes after 1.3.0
+
+From a review of the probing algorithms. Upstream behaves the old way.
+- **Stop and Exit waited out the interval.** Workers slept the rest of the interval,
+  up to 3600 s; Stop now wakes them at once. Only an echo in flight runs to its timeout.
+- **Interval 0 flooded the path.** Intervals below 0.1 s are refused; a smaller stored
+  value is raised to 0.1 s.
+- **Send rate drifted.** Waiting `interval - rtt` (whole ms) made every cycle a little
+  long. Probes are now due exactly one interval apart; an overrun is followed at once,
+  with no burst of make-up probes. Hop starts are spread over the first interval
+  (at most 1 s) instead of all leaving at the same instant.
+- **ICMP errors lost the router.** The router behind an error is recorded as the hop's
+  address, and a destination-unreachable answer ends the path there, like the target
+  (mtr does the same). Upstream kept probing every TTL beyond it, forever.
+- **An error replaced the host name for good.** The error text shows while it is the
+  hop's latest answer; the name or address returns with the next reply.
+- **Hops beyond the path's end were never probed again.** In a live trace they wait
+  and resume if the path grows; report runs still end them.
+- **TCP mode doubled the routers' ICMP work.** No SYN goes to a TTL whose latest answer
+  came from a router (Windows never reports its expiry anyway).
+- **Times are kept in microseconds.** Avg is taken over microseconds; the table and
+  reports still show whole milliseconds, Host properties shows tenths, plus standard
+  deviation and jitter (mean and largest change between answers, as mtr's Javg/Jmax).
+- Repeated resolver addresses are dropped wherever they appear, and IPv4-mapped IPv6
+  hops are looked up as IPv4 in the AS lookup.
 
 ## Beyond parity
 

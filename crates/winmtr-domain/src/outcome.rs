@@ -30,6 +30,18 @@ pub enum IcmpError {
 }
 
 impl IcmpError {
+    /// Whether the path goes no further: no router beyond the one that said
+    /// so can be reached (mtr ends the trace there too).
+    pub fn ends_path(self) -> bool {
+        matches!(
+            self,
+            Self::DestinationNetUnreachable
+                | Self::DestinationHostUnreachable
+                | Self::DestinationProtocolUnreachable
+                | Self::DestinationPortUnreachable
+        )
+    }
+
     /// The exact text upstream shows in the Hostname column.
     pub fn message(self) -> &'static str {
         match self {
@@ -58,39 +70,57 @@ impl IcmpError {
     }
 }
 
-/// `reported_ms` capped at `elapsed` (rounded up): a reply cannot outlast the call.
-pub fn bounded_rtt_ms(reported_ms: u32, elapsed: Duration) -> u32 {
-    let ceiling = u32::try_from(elapsed.as_micros().div_ceil(1000)).unwrap_or(u32::MAX);
-    reported_ms.min(ceiling)
+/// The round trip in microseconds, from the whole milliseconds the system
+/// reports (`reported_ms`, truncated) and the time the call measurably took
+/// (`elapsed`, which also holds call overhead and the thread's wake-up).
+/// The measured time is used within the reported millisecond, and caps a
+/// report that could not be true: a reply cannot outlast the call.
+pub fn bounded_rtt_us(reported_ms: u32, elapsed: Duration) -> u32 {
+    let measured = u32::try_from(elapsed.as_micros()).unwrap_or(u32::MAX);
+    let ceiling = reported_ms.saturating_mul(1000).saturating_add(999);
+    measured.min(ceiling)
 }
 
 /// What happened to one probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeOutcome {
-    /// Echo reply or TTL-expired-in-transit from `from` after `rtt_ms`.
-    Reply { from: IpAddr, rtt_ms: u32 },
-    /// An ICMP error status was returned.
-    Error(IcmpError),
+    /// Echo reply or TTL-expired-in-transit from `from` after `rtt_us` microseconds.
+    Reply { from: IpAddr, rtt_us: u32 },
+    /// An ICMP error status was returned, by router `from` when known.
+    Error { err: IcmpError, from: Option<IpAddr> },
     /// Nothing came back before the timeout.
     NoReply,
+}
+
+impl ProbeOutcome {
+    /// An error with no known sender, e.g. refused by this computer.
+    pub fn error(err: IcmpError) -> Self {
+        Self::Error { err, from: None }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::IcmpError::*;
-    use super::bounded_rtt_ms;
+    use super::bounded_rtt_us;
     use std::time::Duration;
 
     #[test]
-    fn plausible_rtt_is_kept() {
-        assert_eq!(bounded_rtt_ms(12, Duration::from_millis(13)), 12);
-        assert_eq!(bounded_rtt_ms(0, Duration::from_micros(80)), 0);
+    fn the_measured_time_refines_the_whole_milliseconds_reported() {
+        assert_eq!(bounded_rtt_us(12, Duration::from_micros(12_400)), 12_400);
+        assert_eq!(bounded_rtt_us(0, Duration::from_micros(80)), 80);
     }
 
     #[test]
-    fn rtt_is_capped_at_the_measured_call_time_rounded_up() {
-        assert_eq!(bounded_rtt_ms(u32::MAX - 2317, Duration::from_micros(10_200)), 11);
-        assert_eq!(bounded_rtt_ms(50, Duration::from_millis(5)), 5);
+    fn a_late_wake_up_does_not_stretch_the_reported_time() {
+        // Reported 12 ms, but the thread only ran again after 15 ms.
+        assert_eq!(bounded_rtt_us(12, Duration::from_millis(15)), 12_999);
+    }
+
+    #[test]
+    fn an_implausible_report_is_capped_at_the_measured_call_time() {
+        assert_eq!(bounded_rtt_us(u32::MAX - 2317, Duration::from_micros(10_200)), 10_200);
+        assert_eq!(bounded_rtt_us(50, Duration::from_millis(5)), 5_000);
     }
 
     #[test]

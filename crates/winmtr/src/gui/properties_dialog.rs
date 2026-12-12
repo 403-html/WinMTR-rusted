@@ -28,7 +28,7 @@ fn field(parent: &gui::WindowModal, caption: &str, value: &str, at: (i32, i32), 
 }
 
 pub fn show(parent: &impl GuiParent, p: &HostProperties) {
-    let size = (310, 260);
+    let size = (310, 320);
     let wnd =
         gui::WindowModal::new(gui::WindowModalOpts { title: "Host properties", size, ..Default::default() });
     dpi::fixed_layout(&wnd, wnd.on(), size);
@@ -58,11 +58,14 @@ pub fn show(parent: &impl GuiParent, p: &HostProperties) {
     field(&wnd, "Best:", &p.best, (170, 158), 64, 56);
     field(&wnd, "Average:", &p.average, (170, 178), 64, 56);
     field(&wnd, "Worst:", &p.worst, (170, 198), 64, 56);
+    field(&wnd, "StDev:", &p.stdev, (170, 218), 64, 56);
+    field(&wnd, "Jitter avg:", &p.jitter_avg, (170, 238), 64, 56);
+    field(&wnd, "Jitter max:", &p.jitter_max, (170, 258), 64, 56);
     let ok = gui::Button::new(
         &wnd,
         gui::ButtonOpts {
             text: "OK",
-            position: (117, 228),
+            position: (117, 288),
             width: 75,
             height: 23,
             ctrl_id: IDOK,

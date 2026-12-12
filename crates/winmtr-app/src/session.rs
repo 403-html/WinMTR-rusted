@@ -9,11 +9,11 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use winmtr_domain::asn::{AsInfo, is_public};
 use winmtr_domain::cycles::Cycles;
@@ -22,8 +22,9 @@ use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
 
 use crate::asn_lookup::lookup_as;
-use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, TcpConnector, TxtLookup};
+use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, StopSignal, TcpConnector, TxtLookup};
 use crate::tcp_assist;
+use crate::threads;
 
 /// Collaborators a session needs.
 #[derive(Clone)]
@@ -52,9 +53,24 @@ pub struct TraceSession {
 
 #[derive(Debug)]
 struct Shared {
-    tracing: AtomicBool,
+    stop: StopSignal,
+    /// How many hops to probe. A hint read on its own, so `Relaxed` is enough:
+    /// a worker that sees it a probe late only sends one probe more or less.
     visible_hops: AtomicUsize,
-    table: Mutex<HopTable>,
+    /// Copy-on-write: snapshots share it until the aggregator next writes.
+    table: Mutex<Arc<HopTable>>,
+}
+
+/// How often a worker beyond the end of the path looks whether it grew.
+const PARKED_RECHECK: Duration = Duration::from_secs(1);
+
+/// Hops start spread over one interval, but never over more than this.
+const MAX_STAGGER: Duration = Duration::from_secs(1);
+
+/// The start offset of the `i`-th of `n` workers within `spread`.
+fn stagger(spread: Duration, i: usize, n: usize) -> Duration {
+    let (i, n) = (u32::try_from(i).unwrap_or(u32::MAX), u32::try_from(n.max(1)).unwrap_or(u32::MAX));
+    spread * i / n
 }
 
 /// Messages to the aggregator, the single writer of the table.
@@ -80,27 +96,36 @@ impl TraceSession {
 
     fn spawn(target: IpAddr, options: Options, cycles: Option<u32>, deps: SessionDeps) -> Self {
         let shared = Arc::new(Shared {
-            tracing: AtomicBool::new(true),
+            stop: StopSignal::default(),
             visible_hops: AtomicUsize::new(MAX_HOPS),
-            table: Mutex::new(HopTable::new(target).starting_at(options.first_hop())),
+            table: Mutex::new(Arc::new(HopTable::new(target).starting_at(options.first_hop()))),
         });
         let (tx, rx) = mpsc::channel();
         let ttls: Vec<Ttl> = Ttl::all().filter(|t| *t >= options.first_hop()).collect();
         let workers = ttls.len();
-        for ttl in ttls {
-            let worker =
-                Worker { ttl, target, options, cycles, shared: Arc::clone(&shared), deps: deps.clone() };
+        let spread = Duration::from_millis(options.interval_ms().into()).min(MAX_STAGGER);
+        for (i, ttl) in ttls.into_iter().enumerate() {
+            let phase = stagger(spread, i, workers);
+            let worker = Worker {
+                ttl,
+                target,
+                options,
+                cycles,
+                phase,
+                shared: Arc::clone(&shared),
+                deps: deps.clone(),
+            };
             let tx = tx.clone();
-            std::thread::spawn(move || worker.run(&tx));
+            threads::spawn(format!("probe ttl {}", ttl.get()), move || worker.run(&tx));
         }
         let aggregator = Aggregator { shared: Arc::clone(&shared), deps, options, tx, workers };
-        let handle = std::thread::spawn(move || aggregator.run(&rx));
+        let handle = threads::spawn("trace aggregator".into(), move || aggregator.run(&rx));
         Self { shared, aggregator: Some(handle) }
     }
 
     /// Asks every worker to stop after its in-flight probe (upstream `StopTrace`).
     pub fn stop(&self) {
-        self.shared.tracing.store(false, Ordering::SeqCst);
+        self.shared.stop.stop();
     }
 
     /// True once all workers and DNS jobs have ended.
@@ -113,12 +138,13 @@ impl TraceSession {
         if let Some(handle) = self.aggregator.take() {
             let _ = handle.join();
         }
-        self.snapshot()
+        Arc::unwrap_or_clone(self.snapshot())
     }
 
-    /// A consistent copy of the current table.
-    pub fn snapshot(&self) -> HopTable {
-        self.shared.table.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    /// A consistent view of the current table. Snapshots taken between two
+    /// updates share one copy; the next update copies it (`Arc::make_mut`).
+    pub fn snapshot(&self) -> Arc<HopTable> {
+        Arc::clone(&self.shared.table.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -136,6 +162,8 @@ struct Worker {
     options: Options,
     /// Probes to send before ending; `None` means until stopped.
     cycles: Option<u32>,
+    /// Delay before the first probe, staggering the hops.
+    phase: Duration,
     shared: Arc<Shared>,
     deps: SessionDeps,
 }
@@ -143,15 +171,36 @@ struct Worker {
 impl Worker {
     fn run(self, tx: &mpsc::Sender<Update>) {
         let interval = Duration::from_millis(self.options.interval_ms().into());
+        let clock = &self.deps.sleeper;
+        // Each probe is due one interval after the previous one was due, so
+        // waits never drift; the first is offset by `phase` so hops do not
+        // all send at the same instant.
+        let mut due = clock.now() + self.phase;
         let mut sent = 0_u32;
-        while self.shared.tracing.load(Ordering::SeqCst)
-            && usize::from(self.ttl.get()) <= self.shared.visible_hops.load(Ordering::SeqCst)
-            && self.cycles.is_none_or(|max| sent < max)
-        {
+        let mut router_answered = false;
+        loop {
+            if let Some(wait) = due.checked_duration_since(clock.now()).filter(|w| !w.is_zero()) {
+                self.deps.sleeper.sleep(wait, &self.shared.stop);
+            }
+            if self.shared.stop.is_stopped() || self.cycles.is_some_and(|max| sent >= max) {
+                break;
+            }
+            if usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::Relaxed) {
+                // Beyond the target or the end of the path. A report run is
+                // done here; a live trace waits in case the path grows again.
+                if self.cycles.is_some() {
+                    break;
+                }
+                due = clock.now() + interval.min(PARKED_RECHECK);
+                continue;
+            }
             sent += 1;
-            let started = Instant::now();
             let size = self.options.ping_size();
-            let outcome = match self.options.tcp_port() {
+            // Where a router answered last time, a SYN would only expire there
+            // too: Windows never reports that, and it costs the router a second
+            // time-exceeded message that rate limits may take from the echo.
+            let tcp_port = self.options.tcp_port().filter(|_| !router_answered);
+            let outcome = match tcp_port {
                 None => self.deps.prober.probe(self.target, self.ttl, size, ECHO_TIMEOUT),
                 Some(port) => tcp_assist::probe(
                     &self.deps.prober,
@@ -163,17 +212,15 @@ impl Worker {
                     ECHO_TIMEOUT,
                 ),
             };
-            if tx.send(Update::Probe(self.ttl, outcome)).is_err() {
+            router_answered = matches!(outcome, ProbeOutcome::Reply { from, .. } if from != self.target);
+            if tx.send(Update::Probe(self.ttl, outcome)).is_err()
+                || self.cycles.is_some_and(|max| sent >= max)
+            {
                 break;
             }
-            // One probe per interval: wait out what the probe did not use.
-            let used = match outcome {
-                ProbeOutcome::Reply { rtt_ms, .. } => Duration::from_millis(rtt_ms.into()),
-                ProbeOutcome::Error(_) | ProbeOutcome::NoReply => started.elapsed(),
-            };
-            if let Some(wait) = interval.checked_sub(used).filter(|w| !w.is_zero()) {
-                self.deps.sleeper.sleep(wait);
-            }
+            // A probe that overran the interval is followed at once, without
+            // a burst of make-up probes.
+            due = (due + interval).max(clock.now());
         }
         let _ = tx.send(Update::WorkerDone);
     }
@@ -200,13 +247,13 @@ impl Aggregator {
                 Update::Name(ttl, name) => {
                     dns_pending -= 1;
                     if let Some(name) = name {
-                        self.table().set_label(ttl, name);
+                        self.edit(|t| t.set_label(ttl, name));
                     }
                 }
                 Update::As(ttl, info) => {
                     dns_pending -= 1;
                     if let Some(info) = info {
-                        self.table().set_as_info(ttl, info);
+                        self.edit(|t| t.set_as_info(ttl, info));
                     }
                 }
                 Update::WorkerDone => workers -= 1,
@@ -216,18 +263,18 @@ impl Aggregator {
 
     /// Records an outcome; returns how many lookups (reverse DNS, AS) were started.
     fn record(&self, ttl: Ttl, outcome: ProbeOutcome) -> usize {
-        let mut table = self.table();
-        let had_address = table.hop(ttl).address().is_some();
-        table.record(ttl, outcome);
-        self.shared.visible_hops.store(table.visible_hops(), Ordering::SeqCst);
-        let discovered = table.hop(ttl).address().filter(|_| !had_address);
-        drop(table);
+        let discovered = self.edit(|table| {
+            let had_address = table.hop(ttl).address().is_some();
+            table.record(ttl, outcome);
+            self.shared.visible_hops.store(table.visible_hops(), Ordering::Relaxed);
+            table.hop(ttl).address().filter(|_| !had_address)
+        });
         let Some(addr) = discovered else { return 0 };
         let mut started = 0;
         if self.options.resolve_names() {
             let resolver = Arc::clone(&self.deps.resolver);
             let tx = self.tx.clone();
-            std::thread::spawn(move || {
+            threads::spawn(format!("dns ttl {}", ttl.get()), move || {
                 let _ = tx.send(Update::Name(ttl, resolver.reverse(addr)));
             });
             started += 1;
@@ -235,7 +282,7 @@ impl Aggregator {
         if self.options.as_lookup() && is_public(addr) {
             let txt = Arc::clone(&self.deps.txt);
             let tx = self.tx.clone();
-            std::thread::spawn(move || {
+            threads::spawn(format!("as ttl {}", ttl.get()), move || {
                 let _ = tx.send(Update::As(ttl, lookup_as(txt.as_ref(), addr)));
             });
             started += 1;
@@ -243,15 +290,20 @@ impl Aggregator {
         started
     }
 
-    fn table(&self) -> std::sync::MutexGuard<'_, HopTable> {
-        self.shared.table.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Changes the table, copying it first only while a snapshot still holds it.
+    fn edit<R>(&self, f: impl FnOnce(&mut HopTable) -> R) -> R {
+        let mut table = self.shared.table.lock().unwrap_or_else(PoisonError::into_inner);
+        f(Arc::make_mut(&mut table))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fakes::{FakeNetwork, FakeResolver, FakeTcp, FakeTxt, NoSleep};
+    use crate::fakes::{
+        FakeNetwork, FakeResolver, FakeTcp, FakeTxt, NoSleep, ScriptedNetwork, TimedNetwork, VirtualClock,
+    };
+    use std::time::Instant;
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
 
@@ -318,6 +370,45 @@ mod tests {
     }
 
     #[test]
+    fn tcp_mode_sends_no_syn_where_a_router_answers() {
+        // A SYN expiring at a router costs it a second time-exceeded per
+        // interval, which rate limits can take out of the echo's answer.
+        let net = FakeNetwork::route(&[([10, 0, 0, 1], 1), ([10, 0, 0, 2], 5)]);
+        let net = (3..=30).fold(net, |n, t| n.with(t, ProbeOutcome::NoReply));
+        let tcp = Arc::new(FakeTcp::reached_at(3, 20));
+        let d = SessionDeps { tcp: tcp.clone(), ..deps(net, FakeResolver::default()) };
+        let options = Options::default().with_tcp_port(Some(443));
+        let t = TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(5)).unwrap(), d).wait();
+        assert_eq!(t.hop(ttl(3)).address(), Some(TARGET));
+        let ttls = tcp.ttls.lock().unwrap().clone();
+        #[allow(clippy::naive_bytecount)] // a handful of test values
+        let at = |n: u8| ttls.iter().filter(|t| **t == n).count();
+        assert_eq!((at(1), at(2), at(3)), (1, 1, 5), "{ttls:?}");
+    }
+
+    #[test]
+    fn worker_threads_are_named_after_their_ttl() {
+        #[derive(Default)]
+        struct Names(std::sync::Mutex<Vec<String>>);
+        impl Prober for Names {
+            fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                self.0.lock().unwrap().push(name);
+                ProbeOutcome::NoReply
+            }
+        }
+        let names = Arc::new(Names::default());
+        let d =
+            SessionDeps { prober: names.clone(), ..deps(FakeNetwork::default(), FakeResolver::default()) };
+        TraceSession::start_cycles(TARGET, Options::default(), Cycles::from_arg(Some(1)).unwrap(), d).wait();
+        let mut seen = names.0.lock().unwrap().clone();
+        seen.sort();
+        let mut expected: Vec<String> = (1..=30).map(|t| format!("probe ttl {t}")).collect();
+        expected.sort();
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
     fn icmp_mode_makes_no_tcp_attempts() {
         let tcp = Arc::new(FakeTcp::reached_at(1, 1));
         let d = SessionDeps { tcp: tcp.clone(), ..deps(three_hop_route(), FakeResolver::default()) };
@@ -329,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn workers_beyond_the_target_exit_on_their_own() {
+    fn workers_beyond_the_target_stop_probing() {
         let s =
             TraceSession::start(TARGET, Options::default(), deps(three_hop_route(), FakeResolver::default()));
         wait_until("target found", || s.snapshot().visible_hops() == 3);
@@ -338,6 +429,30 @@ mod tests {
         let before = s.snapshot().hop(ttl(20)).stats().sent();
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(s.snapshot().hop(ttl(20)).stats().sent(), before);
+        s.stop();
+        wait_until("finish", || s.is_finished());
+    }
+
+    #[test]
+    fn hops_beyond_a_passing_path_end_resume_when_it_lifts() {
+        use winmtr_domain::outcome::IcmpError;
+        let router = |a: [u8; 4]| ProbeOutcome::Reply { from: IpAddr::from(a), rtt_us: 1_000 };
+        let unreachable = ProbeOutcome::Error {
+            err: IcmpError::DestinationNetUnreachable,
+            from: Some(IpAddr::from([10, 0, 0, 2])),
+        };
+        // Hop 2 has no route for a while: hops 3+ are beyond the path's end.
+        let net = ScriptedNetwork::default()
+            .then(1, router([10, 0, 0, 1]), 1)
+            .then(2, unreachable, 30)
+            .then(2, router([10, 0, 0, 2]), 1)
+            .then(3, ProbeOutcome::NoReply, 3)
+            .then(3, ProbeOutcome::Reply { from: TARGET, rtt_us: 9_000 }, 1);
+        let d =
+            SessionDeps { prober: Arc::new(net), ..deps(FakeNetwork::default(), FakeResolver::default()) };
+        let s = TraceSession::start(TARGET, Options::default(), d);
+        wait_until("target at hop 3", || s.snapshot().hop(ttl(3)).address() == Some(TARGET));
+        assert_eq!(s.snapshot().visible_hops(), 3);
         s.stop();
         wait_until("finish", || s.is_finished());
     }
@@ -414,6 +529,35 @@ mod tests {
     }
 
     #[test]
+    fn stop_interrupts_a_long_interval_wait() {
+        let d = SessionDeps {
+            sleeper: Arc::new(crate::ports::ThreadSleeper),
+            ..deps(three_hop_route(), FakeResolver::default())
+        };
+        let hour = Options::new(3600.0, 64, 128, false).unwrap();
+        let s = TraceSession::start(TARGET, hour, d);
+        wait_until("three hops", || s.snapshot().visible().iter().all(|h| h.stats().sent() > 0));
+        let asked = Instant::now();
+        s.stop();
+        wait_until("finish", || s.is_finished());
+        assert!(asked.elapsed() < Duration::from_secs(1), "stop took {:?}", asked.elapsed());
+    }
+
+    #[test]
+    fn snapshots_share_one_copy_until_the_table_changes() {
+        let s = TraceSession::start_cycles(
+            TARGET,
+            Options::default(),
+            Cycles::from_arg(Some(1)).unwrap(),
+            deps(three_hop_route(), FakeResolver::default()),
+        );
+        wait_until("finish", || s.is_finished());
+        let (a, b) = (s.snapshot(), s.snapshot());
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(a.visible_hops(), 3);
+    }
+
+    #[test]
     fn stop_ends_the_session() {
         let s =
             TraceSession::start(TARGET, Options::default(), deps(three_hop_route(), FakeResolver::default()));
@@ -457,100 +601,83 @@ mod tests {
     #[test]
     fn icmp_errors_label_the_hop() {
         use winmtr_domain::outcome::IcmpError;
-        let net = three_hop_route().with(2, ProbeOutcome::Error(IcmpError::DestinationNetUnreachable));
+        let net = three_hop_route().with(2, ProbeOutcome::error(IcmpError::DestinationNetUnreachable));
         let s = TraceSession::start(TARGET, Options::default(), deps(net, FakeResolver::default()));
         wait_until("label", || s.snapshot().hop(ttl(2)).display_name() == "Destination network unreachable.");
         s.stop();
         wait_until("finish", || s.is_finished());
     }
 
-    #[test]
-    fn sleeps_interval_minus_rtt_after_a_reply() {
-        use std::sync::Mutex as StdMutex;
-        #[derive(Default)]
-        struct Recorder(StdMutex<Vec<Duration>>);
-        impl Sleeper for Recorder {
-            fn sleep(&self, d: Duration) {
-                self.0.lock().unwrap().push(d);
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
-        let recorder = Arc::new(Recorder::default());
-        let net = FakeNetwork::route(&[([8, 8, 8, 8], 300)]);
+    /// Runs `cycles` probes per hop over `net` where every probe takes
+    /// `takes` of virtual time; returns the network with its send log.
+    fn timed_run(net: FakeNetwork, takes: Duration, interval_secs: f64, cycles: i32) -> Arc<TimedNetwork> {
+        let clock = Arc::new(VirtualClock::default());
+        let timed = Arc::new(TimedNetwork::new(Arc::clone(&clock), net, takes));
         let d = SessionDeps {
-            prober: Arc::new(net),
-            resolver: Arc::new(FakeResolver::default()),
-            sleeper: recorder.clone(),
-            txt: Arc::new(FakeTxt::default()),
-            tcp: Arc::new(crate::fakes::FakeTcp::default()),
-        };
-        let s = TraceSession::start(TARGET, Options::default(), d);
-        wait_until("a sleep", || !recorder.0.lock().unwrap().is_empty());
-        s.stop();
-        wait_until("finish", || s.is_finished());
-        assert!(recorder.0.lock().unwrap().iter().all(|d| *d == Duration::from_millis(700)));
-    }
-
-    /// Records sleeps; the session under test uses a fixed one-hop route.
-    #[derive(Default)]
-    struct SleepLog(std::sync::Mutex<Vec<Duration>>);
-    impl Sleeper for SleepLog {
-        fn sleep(&self, d: Duration) {
-            self.0.lock().unwrap().push(d);
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    }
-
-    fn sleeps_after(outcome: ProbeOutcome, interval_secs: f64) -> Vec<Duration> {
-        let log = Arc::new(SleepLog::default());
-        let d = SessionDeps {
-            prober: Arc::new(FakeNetwork::default().with(1, outcome)),
-            resolver: Arc::new(FakeResolver::default()),
-            sleeper: log.clone(),
-            txt: Arc::new(FakeTxt::default()),
-            tcp: Arc::new(crate::fakes::FakeTcp::default()),
+            prober: timed.clone(),
+            sleeper: clock,
+            ..deps(FakeNetwork::default(), FakeResolver::default())
         };
         let options = Options::new(interval_secs, 64, 128, false).unwrap();
-        TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(3)).unwrap(), d).wait();
-        log.0.lock().unwrap().clone()
+        TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(cycles)).unwrap(), d).wait();
+        timed
+    }
+
+    fn gaps(sends: &[Duration]) -> Vec<Duration> {
+        sends.windows(2).map(|w| w[1].saturating_sub(w[0])).collect()
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn probes_of_a_hop_start_exactly_one_interval_apart_without_drift() {
+        // The reported RTT (299 ms) is a little shorter than the call (300 ms),
+        // as on a real system; waiting "interval - rtt" drifted 1 ms per probe.
+        let net = FakeNetwork::route(&[([10, 0, 0, 1], 299), ([8, 8, 8, 8], 299)]);
+        let timed = timed_run(net, Duration::from_millis(300), 1.0, 5);
+        for ttl in [1, 2] {
+            let sends = timed.sends_of(ttl);
+            assert_eq!(sends.len(), 5, "ttl {ttl}: {sends:?}");
+            assert!(gaps(&sends).iter().all(|g| *g == SECOND), "ttl {ttl}: {sends:?}");
+        }
     }
 
     #[test]
     fn a_probe_that_fails_at_once_still_waits_for_the_interval() {
-        let sleeps = sleeps_after(ProbeOutcome::NoReply, 1.0);
-        assert!(sleeps.len() >= 3, "{sleeps:?}");
-        assert!(sleeps.iter().all(|d| *d > Duration::from_millis(900)), "{sleeps:?}");
+        let net = FakeNetwork::default().with(1, ProbeOutcome::NoReply);
+        let sends = timed_run(net, Duration::ZERO, 1.0, 3).sends_of(1);
+        assert_eq!(gaps(&sends), [SECOND, SECOND]);
     }
 
     #[test]
     fn an_icmp_error_waits_for_the_rest_of_the_interval() {
         use winmtr_domain::outcome::IcmpError;
-        let sleeps = sleeps_after(ProbeOutcome::Error(IcmpError::PingBlocked), 1.0);
-        assert!(sleeps.len() >= 3, "{sleeps:?}");
-        assert!(sleeps.iter().all(|d| *d > Duration::from_millis(900) && *d <= Duration::from_secs(1)));
+        let net = FakeNetwork::default().with(1, ProbeOutcome::error(IcmpError::PingBlocked));
+        let sends = timed_run(net, Duration::from_millis(5), 1.0, 3).sends_of(1);
+        assert_eq!(gaps(&sends), [SECOND, SECOND]);
     }
 
     #[test]
-    fn a_probe_that_used_the_whole_interval_does_not_wait() {
-        struct Slow;
-        impl Prober for Slow {
-            fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
-                std::thread::sleep(Duration::from_millis(30));
-                ProbeOutcome::NoReply
-            }
-        }
-        let log = Arc::new(SleepLog::default());
-        let d = SessionDeps {
-            prober: Arc::new(Slow),
-            resolver: Arc::new(FakeResolver::default()),
-            sleeper: log.clone(),
-            txt: Arc::new(FakeTxt::default()),
-            tcp: Arc::new(crate::fakes::FakeTcp::default()),
-        };
-        // 20 ms interval, 30 ms probes: like a 5 s timeout with a 1 s interval.
-        let options = Options::new(0.02, 64, 128, false).unwrap();
-        TraceSession::start_cycles(TARGET, options, Cycles::from_arg(Some(2)).unwrap(), d).wait();
-        assert_eq!(*log.0.lock().unwrap(), Vec::<Duration>::new());
+    fn a_probe_that_overruns_the_interval_is_followed_at_once_without_catching_up() {
+        // Like a 5 s timeout with a 1 s interval: no burst of make-up probes.
+        let sends = timed_run(FakeNetwork::default(), Duration::from_millis(1300), 1.0, 3).sends_of(1);
+        assert_eq!(gaps(&sends), [Duration::from_millis(1300); 2]);
+    }
+
+    #[test]
+    fn hops_start_staggered_across_the_first_interval() {
+        // 30 workers spread over 1 s instead of 30 probes leaving at once.
+        let timed = timed_run(FakeNetwork::default(), Duration::ZERO, 1.0, 1);
+        let firsts: Vec<Duration> = (1..=30).map(|t| timed.sends_of(t)[0]).collect();
+        assert_eq!(firsts[0], Duration::ZERO);
+        assert!(firsts.windows(2).all(|w| w[1] > w[0]), "{firsts:?}");
+        assert!(firsts[29] < SECOND, "{firsts:?}");
+    }
+
+    #[test]
+    fn stagger_never_spreads_wider_than_a_second() {
+        let timed = timed_run(FakeNetwork::default(), Duration::ZERO, 60.0, 1);
+        assert!(timed.sends_of(30)[0] < SECOND);
     }
 
     #[test]

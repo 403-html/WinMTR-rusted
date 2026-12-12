@@ -8,6 +8,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use winmtr_domain::cmdline::CommandLine;
 use winmtr_domain::cparse::{atof, atoi};
@@ -54,7 +55,7 @@ pub struct MainPresenter {
     history: HostHistory,
     session: Option<TraceSession>,
     /// Table of the current or most recent trace; exports read it.
-    table: HopTable,
+    table: Arc<HopTable>,
     rows: Vec<[String; 9]>,
     ticks: u32,
     /// Temporary status text (upstream "Resolving host %s...").
@@ -73,7 +74,7 @@ impl MainPresenter {
             options,
             history,
             session: None,
-            table: HopTable::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            table: Arc::new(HopTable::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED))),
             rows: Vec::new(),
             ticks: 0,
             status_override: None,
@@ -139,7 +140,7 @@ impl MainPresenter {
             self.save_history();
             self.show_history();
         }
-        self.table = HopTable::new(target).starting_at(self.options.first_hop());
+        self.table = Arc::new(HopTable::new(target).starting_at(self.options.first_hop()));
         self.handle(Event::StartStop);
     }
 
@@ -265,8 +266,8 @@ impl MainPresenter {
         }
     }
 
-    fn current_table(&self) -> HopTable {
-        self.session.as_ref().map_or_else(|| self.table.clone(), TraceSession::snapshot)
+    fn current_table(&self) -> Arc<HopTable> {
+        self.session.as_ref().map_or_else(|| Arc::clone(&self.table), TraceSession::snapshot)
     }
 
     fn refresh_rows(&mut self) {

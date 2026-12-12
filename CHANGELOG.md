@@ -6,6 +6,33 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Added
+- Host properties shows the standard deviation of a hop's ping times and its jitter
+  (mean and largest change between consecutive answers, like mtr's Javg and Jmax), and
+  times to a tenth of a millisecond.
+
+### Changed
+- Hops start probing spread over the first interval (at most 1 s) instead of all at the
+  same instant.
+- The probe interval must be at least 0.1 s; a smaller saved value is raised to 0.1 s.
+  At 0 s probes went back to back, flooding the path and tripping routers' rate limits.
+
+### Fixed
+- Stop and closing the window no longer wait for the rest of the interval (up to an
+  hour with a 3600 s interval).
+- The send rate no longer drifts below the interval over long runs.
+- A router answering "destination unreachable" now shows with its address and ends
+  the path, instead of every hop beyond it showing the error with no address and being
+  probed forever.
+- A passing ICMP error no longer replaces a hop's host name for the rest of the trace.
+- If the path grows again (for example after a passing "unreachable"), the new hops are
+  probed again instead of staying blank.
+- TCP mode no longer sends a TCP probe where a router answered, which doubled the
+  routers' ICMP replies and could show as loss there. Its round-trip times no longer
+  include socket setup.
+- Average ping is taken over microseconds instead of truncated milliseconds.
+- The AS lookup works for IPv4-mapped IPv6 hops.
+
 ## [1.3.0] - 2026-12-11
 
 TCP mode for hosts that drop pings, a window that scales on every monitor, and one
