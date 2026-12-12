@@ -60,9 +60,25 @@ impl fmt::Display for IpVersion {
     }
 }
 
+/// `addrs` without repeats, first occurrences in their order.
+/// (`Vec::dedup` only drops repeats that sit side by side.)
+pub fn unique_in_order(mut addrs: Vec<IpAddr>) -> Vec<IpAddr> {
+    let mut seen = std::collections::HashSet::new();
+    addrs.retain(|a| seen.insert(*a));
+    addrs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicates_are_dropped_wherever_they_are_keeping_first_order() {
+        let (a, b) = (IpAddr::from([192, 0, 2, 1]), IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 1]));
+        // getaddrinfo can list an address once per socket type, not side by side.
+        assert_eq!(unique_in_order(vec![a, b, a, b, a]), vec![a, b]);
+        assert_eq!(unique_in_order(vec![b, a]), vec![b, a]);
+    }
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     const V4: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

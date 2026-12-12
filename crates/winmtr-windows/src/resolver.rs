@@ -13,6 +13,7 @@ use windows::Win32::Networking::WinSock::{
 use crate::sockaddr;
 
 use winmtr_app::ports::{ResolveError, Resolver};
+use winmtr_domain::ip_version::unique_in_order;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemResolver;
@@ -22,9 +23,9 @@ impl Resolver for SystemResolver {
         if let Ok(addr) = host.parse::<IpAddr>() {
             return Ok(vec![addr]);
         }
-        let mut addrs: Vec<IpAddr> =
-            (host, 0).to_socket_addrs().map(|a| a.map(|sa| sa.ip()).collect()).unwrap_or_default();
-        addrs.dedup();
+        let addrs = unique_in_order(
+            (host, 0).to_socket_addrs().map(|a| a.map(|sa| sa.ip()).collect()).unwrap_or_default(),
+        );
         if addrs.is_empty() {
             return Err(ResolveError { host: host.to_owned() });
         }
