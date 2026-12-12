@@ -107,8 +107,8 @@ From a review of the probing algorithms. Upstream behaves the old way.
   (mtr does the same). Upstream kept probing every TTL beyond it, forever.
 - **An error replaced the host name for good.** The error text shows while it is the
   hop's latest answer; the name or address returns with the next reply.
-- **Hops beyond the path's end were never probed again.** In a live trace they wait
-  and resume if the path grows; report runs still end them.
+- **Hops beyond the path's end were never probed again.** In a live trace their threads end
+  and start again if the path grows; report runs still end them.
 - **TCP mode doubled the routers' ICMP work.** No SYN goes to a TTL whose latest answer
   came from a router (Windows never reports its expiry anyway).
 - **Times are kept in microseconds.** Avg is taken over microseconds; the table and
