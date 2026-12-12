@@ -11,6 +11,11 @@ and are independent of upstream WinMTR's version numbers; see
   again as soon as the path grows. A trace to a 7-hop target runs 7 probe
   threads instead of 30, and a grown path is picked up at once instead of within 1 s.
 
+### Fixed
+- Closing the window during or after a trace no longer crashes WinMTR on the way out
+  (the window vanished, but Windows logged a crash). It tried to redraw the table on
+  the closed window.
+
 ## [1.4.1] - 2026-12-12
 
 Tracing is light on the processor again.
