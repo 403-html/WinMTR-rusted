@@ -99,6 +99,11 @@ pub fn origin_query(addr: IpAddr) -> Option<String> {
     if !is_public(addr) {
         return None;
     }
+    // An IPv4-mapped address (::ffff:a.b.c.d) is an IPv4 host: ask for that.
+    let addr = match addr {
+        IpAddr::V6(a) => a.to_ipv4_mapped().map_or(addr, IpAddr::V4),
+        IpAddr::V4(_) => addr,
+    };
     Some(match addr {
         IpAddr::V4(a) => {
             let [a, b, c, d] = a.octets();
@@ -139,6 +144,12 @@ pub fn parse_owner(txt: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ipv4_mapped_ipv6_hop_is_asked_as_ipv4() {
+        let mapped: IpAddr = "::ffff:1.1.1.1".parse().unwrap();
+        assert_eq!(origin_query(mapped).as_deref(), Some("1.1.1.1.origin.asn.cymru.com"));
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
