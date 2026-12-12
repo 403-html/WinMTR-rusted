@@ -54,8 +54,11 @@ pub struct TraceSession {
 #[derive(Debug)]
 struct Shared {
     stop: StopSignal,
+    /// How many hops to probe. A hint read on its own, so `Relaxed` is enough:
+    /// a worker that sees it a probe late only sends one probe more or less.
     visible_hops: AtomicUsize,
-    table: Mutex<HopTable>,
+    /// Copy-on-write: snapshots share it until the aggregator next writes.
+    table: Mutex<Arc<HopTable>>,
 }
 
 /// How often a worker beyond the end of the path looks whether it grew.
@@ -95,7 +98,7 @@ impl TraceSession {
         let shared = Arc::new(Shared {
             stop: StopSignal::default(),
             visible_hops: AtomicUsize::new(MAX_HOPS),
-            table: Mutex::new(HopTable::new(target).starting_at(options.first_hop())),
+            table: Mutex::new(Arc::new(HopTable::new(target).starting_at(options.first_hop()))),
         });
         let (tx, rx) = mpsc::channel();
         let ttls: Vec<Ttl> = Ttl::all().filter(|t| *t >= options.first_hop()).collect();
@@ -135,12 +138,13 @@ impl TraceSession {
         if let Some(handle) = self.aggregator.take() {
             let _ = handle.join();
         }
-        self.snapshot()
+        Arc::unwrap_or_clone(self.snapshot())
     }
 
-    /// A consistent copy of the current table.
-    pub fn snapshot(&self) -> HopTable {
-        self.shared.table.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    /// A consistent view of the current table. Snapshots taken between two
+    /// updates share one copy; the next update copies it (`Arc::make_mut`).
+    pub fn snapshot(&self) -> Arc<HopTable> {
+        Arc::clone(&self.shared.table.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -181,7 +185,7 @@ impl Worker {
             if self.shared.stop.is_stopped() || self.cycles.is_some_and(|max| sent >= max) {
                 break;
             }
-            if usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::SeqCst) {
+            if usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::Relaxed) {
                 // Beyond the target or the end of the path. A report run is
                 // done here; a live trace waits in case the path grows again.
                 if self.cycles.is_some() {
@@ -243,13 +247,13 @@ impl Aggregator {
                 Update::Name(ttl, name) => {
                     dns_pending -= 1;
                     if let Some(name) = name {
-                        self.table().set_label(ttl, name);
+                        self.edit(|t| t.set_label(ttl, name));
                     }
                 }
                 Update::As(ttl, info) => {
                     dns_pending -= 1;
                     if let Some(info) = info {
-                        self.table().set_as_info(ttl, info);
+                        self.edit(|t| t.set_as_info(ttl, info));
                     }
                 }
                 Update::WorkerDone => workers -= 1,
@@ -259,12 +263,12 @@ impl Aggregator {
 
     /// Records an outcome; returns how many lookups (reverse DNS, AS) were started.
     fn record(&self, ttl: Ttl, outcome: ProbeOutcome) -> usize {
-        let mut table = self.table();
-        let had_address = table.hop(ttl).address().is_some();
-        table.record(ttl, outcome);
-        self.shared.visible_hops.store(table.visible_hops(), Ordering::SeqCst);
-        let discovered = table.hop(ttl).address().filter(|_| !had_address);
-        drop(table);
+        let discovered = self.edit(|table| {
+            let had_address = table.hop(ttl).address().is_some();
+            table.record(ttl, outcome);
+            self.shared.visible_hops.store(table.visible_hops(), Ordering::Relaxed);
+            table.hop(ttl).address().filter(|_| !had_address)
+        });
         let Some(addr) = discovered else { return 0 };
         let mut started = 0;
         if self.options.resolve_names() {
@@ -286,8 +290,10 @@ impl Aggregator {
         started
     }
 
-    fn table(&self) -> std::sync::MutexGuard<'_, HopTable> {
-        self.shared.table.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Changes the table, copying it first only while a snapshot still holds it.
+    fn edit<R>(&self, f: impl FnOnce(&mut HopTable) -> R) -> R {
+        let mut table = self.shared.table.lock().unwrap_or_else(PoisonError::into_inner);
+        f(Arc::make_mut(&mut table))
     }
 }
 
@@ -535,6 +541,20 @@ mod tests {
         s.stop();
         wait_until("finish", || s.is_finished());
         assert!(asked.elapsed() < Duration::from_secs(1), "stop took {:?}", asked.elapsed());
+    }
+
+    #[test]
+    fn snapshots_share_one_copy_until_the_table_changes() {
+        let s = TraceSession::start_cycles(
+            TARGET,
+            Options::default(),
+            Cycles::from_arg(Some(1)).unwrap(),
+            deps(three_hop_route(), FakeResolver::default()),
+        );
+        wait_until("finish", || s.is_finished());
+        let (a, b) = (s.snapshot(), s.snapshot());
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(a.visible_hops(), 3);
     }
 
     #[test]
