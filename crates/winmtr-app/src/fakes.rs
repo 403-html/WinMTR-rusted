@@ -8,7 +8,9 @@ use std::time::Duration;
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
 
-use crate::ports::{Prober, ResolveError, Resolver, Sleeper, TcpConnector, TcpOutcome, TxtLookup};
+use crate::ports::{
+    Prober, ResolveError, Resolver, Sleeper, StopSignal, TcpConnector, TcpOutcome, TxtLookup,
+};
 
 /// A network where each TTL always yields the same outcome.
 #[derive(Debug, Clone, Default)]
@@ -151,7 +153,7 @@ impl TxtLookup for FakeTxt {
 pub struct NoSleep;
 
 impl Sleeper for NoSleep {
-    fn sleep(&self, _duration: Duration) {}
+    fn sleep(&self, _duration: Duration, _stop: &StopSignal) {}
 }
 
 use std::cell::RefCell;

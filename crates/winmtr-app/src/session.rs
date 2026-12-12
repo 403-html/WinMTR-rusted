@@ -9,7 +9,7 @@
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -22,7 +22,7 @@ use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::{HopTable, MAX_HOPS, Ttl};
 
 use crate::asn_lookup::lookup_as;
-use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, TcpConnector, TxtLookup};
+use crate::ports::{ECHO_TIMEOUT, Prober, Resolver, Sleeper, StopSignal, TcpConnector, TxtLookup};
 use crate::tcp_assist;
 
 /// Collaborators a session needs.
@@ -52,7 +52,7 @@ pub struct TraceSession {
 
 #[derive(Debug)]
 struct Shared {
-    tracing: AtomicBool,
+    stop: StopSignal,
     visible_hops: AtomicUsize,
     table: Mutex<HopTable>,
 }
@@ -80,7 +80,7 @@ impl TraceSession {
 
     fn spawn(target: IpAddr, options: Options, cycles: Option<u32>, deps: SessionDeps) -> Self {
         let shared = Arc::new(Shared {
-            tracing: AtomicBool::new(true),
+            stop: StopSignal::default(),
             visible_hops: AtomicUsize::new(MAX_HOPS),
             table: Mutex::new(HopTable::new(target).starting_at(options.first_hop())),
         });
@@ -100,7 +100,7 @@ impl TraceSession {
 
     /// Asks every worker to stop after its in-flight probe (upstream `StopTrace`).
     pub fn stop(&self) {
-        self.shared.tracing.store(false, Ordering::SeqCst);
+        self.shared.stop.stop();
     }
 
     /// True once all workers and DNS jobs have ended.
@@ -144,7 +144,7 @@ impl Worker {
     fn run(self, tx: &mpsc::Sender<Update>) {
         let interval = Duration::from_millis(self.options.interval_ms().into());
         let mut sent = 0_u32;
-        while self.shared.tracing.load(Ordering::SeqCst)
+        while !self.shared.stop.is_stopped()
             && usize::from(self.ttl.get()) <= self.shared.visible_hops.load(Ordering::SeqCst)
             && self.cycles.is_none_or(|max| sent < max)
         {
@@ -172,7 +172,7 @@ impl Worker {
                 ProbeOutcome::Error(_) | ProbeOutcome::NoReply => started.elapsed(),
             };
             if let Some(wait) = interval.checked_sub(used).filter(|w| !w.is_zero()) {
-                self.deps.sleeper.sleep(wait);
+                self.deps.sleeper.sleep(wait, &self.shared.stop);
             }
         }
         let _ = tx.send(Update::WorkerDone);
@@ -414,6 +414,21 @@ mod tests {
     }
 
     #[test]
+    fn stop_interrupts_a_long_interval_wait() {
+        let d = SessionDeps {
+            sleeper: Arc::new(crate::ports::ThreadSleeper),
+            ..deps(three_hop_route(), FakeResolver::default())
+        };
+        let hour = Options::new(3600.0, 64, 128, false).unwrap();
+        let s = TraceSession::start(TARGET, hour, d);
+        wait_until("three hops", || s.snapshot().visible().iter().all(|h| h.stats().sent() > 0));
+        let asked = Instant::now();
+        s.stop();
+        wait_until("finish", || s.is_finished());
+        assert!(asked.elapsed() < Duration::from_secs(1), "stop took {:?}", asked.elapsed());
+    }
+
+    #[test]
     fn stop_ends_the_session() {
         let s =
             TraceSession::start(TARGET, Options::default(), deps(three_hop_route(), FakeResolver::default()));
@@ -470,7 +485,7 @@ mod tests {
         #[derive(Default)]
         struct Recorder(StdMutex<Vec<Duration>>);
         impl Sleeper for Recorder {
-            fn sleep(&self, d: Duration) {
+            fn sleep(&self, d: Duration, _: &StopSignal) {
                 self.0.lock().unwrap().push(d);
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -495,7 +510,7 @@ mod tests {
     #[derive(Default)]
     struct SleepLog(std::sync::Mutex<Vec<Duration>>);
     impl Sleeper for SleepLog {
-        fn sleep(&self, d: Duration) {
+        fn sleep(&self, d: Duration, _: &StopSignal) {
             self.0.lock().unwrap().push(d);
             std::thread::sleep(Duration::from_millis(1));
         }

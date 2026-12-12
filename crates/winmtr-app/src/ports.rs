@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use winmtr_domain::outcome::ProbeOutcome;
@@ -69,7 +70,37 @@ pub trait TxtLookup: Send + Sync {
 
 /// Waiting between probes; abstracted so tests do not sleep.
 pub trait Sleeper: Send + Sync {
-    fn sleep(&self, duration: Duration);
+    /// Waits `duration`, or less once `stop` is set.
+    fn sleep(&self, duration: Duration, stop: &StopSignal);
+}
+
+/// A stop request that wakes every waiting worker at once.
+#[derive(Debug, Default)]
+pub struct StopSignal {
+    stopped: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl StopSignal {
+    /// Sets the signal and wakes all waiters.
+    pub fn stop(&self) {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.changed.notify_all();
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits up to `duration` for the signal; true when it is set.
+    pub fn wait(&self, duration: Duration) -> bool {
+        let guard = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(guard, duration, |stopped| !*stopped)
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +121,8 @@ impl std::error::Error for ResolveError {}
 pub struct ThreadSleeper;
 
 impl Sleeper for ThreadSleeper {
-    fn sleep(&self, duration: Duration) {
-        std::thread::sleep(duration);
+    fn sleep(&self, duration: Duration, stop: &StopSignal) {
+        stop.wait(duration);
     }
 }
 
