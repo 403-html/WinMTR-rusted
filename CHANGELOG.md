@@ -6,6 +6,11 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+### Changed
+- Hops beyond the target no longer keep a thread waiting: their threads end, and start
+  again as soon as the path grows. A trace to a 7-hop target runs 7 probe
+  threads instead of 30, and a grown path is picked up at once instead of within 1 s.
+
 ## [1.4.1] - 2026-12-12
 
 Tracing is light on the processor again.

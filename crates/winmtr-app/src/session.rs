@@ -59,11 +59,9 @@ struct Shared {
     visible_hops: AtomicUsize,
     /// Copy-on-write: snapshots share it until the aggregator next writes.
     table: Mutex<Arc<HopTable>>,
+    /// Probe worker threads alive right now.
+    running_workers: AtomicUsize,
 }
-
-/// How often a worker beyond the end of the path looks whether it grew,
-/// whatever the interval: at 0.1 s, 20 idle hops would wake 200 times a second.
-const PARKED_RECHECK: Duration = Duration::from_secs(1);
 
 /// Hops start spread over one interval, but never over more than this.
 const MAX_STAGGER: Duration = Duration::from_secs(1);
@@ -74,12 +72,20 @@ fn stagger(spread: Duration, i: usize, n: usize) -> Duration {
     spread * i / n
 }
 
+/// A TTL's place in per-hop arrays.
+fn slot(ttl: Ttl) -> usize {
+    usize::from(ttl.get()) - 1
+}
+
 /// Messages to the aggregator, the single writer of the table.
 enum Update {
     Probe(Ttl, ProbeOutcome),
     Name(Ttl, Option<String>),
     As(Ttl, Option<AsInfo>),
     WorkerDone,
+    /// A live trace's worker found itself beyond the end of the path and ended;
+    /// the aggregator starts it again if the path grows.
+    WorkerParked(Ttl),
 }
 
 impl TraceSession {
@@ -100,26 +106,21 @@ impl TraceSession {
             stop: StopSignal::default(),
             visible_hops: AtomicUsize::new(MAX_HOPS),
             table: Mutex::new(Arc::new(HopTable::new(target).starting_at(options.first_hop()))),
+            running_workers: AtomicUsize::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let ttls: Vec<Ttl> = Ttl::all().filter(|t| *t >= options.first_hop()).collect();
         let workers = ttls.len();
         let spread = Duration::from_millis(options.interval_ms().into()).min(MAX_STAGGER);
+        let mut running = [false; MAX_HOPS];
         for (i, ttl) in ttls.into_iter().enumerate() {
             let phase = stagger(spread, i, workers);
-            let worker = Worker {
-                ttl,
-                target,
-                options,
-                cycles,
-                phase,
-                shared: Arc::clone(&shared),
-                deps: deps.clone(),
-            };
-            let tx = tx.clone();
-            threads::spawn(format!("probe ttl {}", ttl.get()), move || worker.run(&tx));
+            Worker { ttl, target, options, cycles, phase, shared: Arc::clone(&shared), deps: deps.clone() }
+                .spawn(tx.clone());
+            running[slot(ttl)] = true;
         }
-        let aggregator = Aggregator { shared: Arc::clone(&shared), deps, options, tx, workers };
+        let aggregator =
+            Aggregator { shared: Arc::clone(&shared), deps, options, target, cycles, tx, workers, running };
         let handle = threads::spawn("trace aggregator".into(), move || aggregator.run(&rx));
         Self { shared, aggregator: Some(handle) }
     }
@@ -147,6 +148,12 @@ impl TraceSession {
     pub fn snapshot(&self) -> Arc<HopTable> {
         Arc::clone(&self.shared.table.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// Probe worker threads alive right now.
+    #[cfg(test)]
+    fn running_workers(&self) -> usize {
+        self.shared.running_workers.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for TraceSession {
@@ -170,7 +177,19 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(self, tx: &mpsc::Sender<Update>) {
+    /// Runs the worker on its own thread.
+    fn spawn(self, tx: mpsc::Sender<Update>) {
+        self.shared.running_workers.fetch_add(1, Ordering::Relaxed);
+        threads::spawn(format!("probe ttl {}", self.ttl.get()), move || {
+            let end = self.run(&tx);
+            self.shared.running_workers.fetch_sub(1, Ordering::Relaxed);
+            let _ = tx.send(end);
+        });
+    }
+
+    /// Probes until stopped, done, or (live trace) beyond the end of the path;
+    /// returns the message that tells the aggregator which.
+    fn run(&self, tx: &mpsc::Sender<Update>) -> Update {
         let interval = Duration::from_millis(self.options.interval_ms().into());
         let clock = &self.deps.sleeper;
         // Each probe is due one interval after the previous one was due, so
@@ -188,12 +207,12 @@ impl Worker {
             }
             if usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::Relaxed) {
                 // Beyond the target or the end of the path. A report run is
-                // done here; a live trace waits in case the path grows again.
+                // done here; in a live trace the thread ends, and the
+                // aggregator starts it again if the path grows.
                 if self.cycles.is_some() {
                     break;
                 }
-                due = clock.now() + PARKED_RECHECK;
-                continue;
+                return Update::WorkerParked(self.ttl);
             }
             sent += 1;
             let size = self.options.ping_size();
@@ -223,7 +242,7 @@ impl Worker {
             // a burst of make-up probes.
             due = (due + interval).max(clock.now());
         }
-        let _ = tx.send(Update::WorkerDone);
+        Update::WorkerDone
     }
 }
 
@@ -232,19 +251,28 @@ struct Aggregator {
     shared: Arc<Shared>,
     deps: SessionDeps,
     options: Options,
+    target: IpAddr,
+    /// Probes per worker in a report run; `None` for a live trace.
+    cycles: Option<u32>,
     tx: mpsc::Sender<Update>,
-    /// Workers started, one per probed TTL.
+    /// Workers running, one per probed TTL.
     workers: usize,
+    /// Which TTLs have a running worker.
+    running: [bool; MAX_HOPS],
 }
 
 impl Aggregator {
-    fn run(self, rx: &mpsc::Receiver<Update>) {
-        let mut workers = self.workers;
+    fn run(mut self, rx: &mpsc::Receiver<Update>) {
         let mut dns_pending = 0_usize;
-        while workers > 0 || dns_pending > 0 {
+        // A live trace always keeps the worker of its last visible hop, so
+        // `workers` only reaches 0 once the trace is stopped or done.
+        while self.workers > 0 || dns_pending > 0 {
             let Ok(update) = rx.recv() else { break };
             match update {
-                Update::Probe(ttl, outcome) => dns_pending += self.record(ttl, outcome),
+                Update::Probe(ttl, outcome) => {
+                    dns_pending += self.record(ttl, outcome);
+                    self.resume_parked();
+                }
                 Update::Name(ttl, name) => {
                     dns_pending -= 1;
                     if let Some(name) = name {
@@ -257,7 +285,38 @@ impl Aggregator {
                         self.edit(|t| t.set_as_info(ttl, info));
                     }
                 }
-                Update::WorkerDone => workers -= 1,
+                Update::WorkerDone => self.workers -= 1,
+                Update::WorkerParked(ttl) => {
+                    self.workers -= 1;
+                    self.running[slot(ttl)] = false;
+                    // The path may have grown again since the worker looked.
+                    self.resume_parked();
+                }
+            }
+        }
+    }
+
+    /// Starts a worker again for every hop up to the end of the path that has
+    /// none (live trace only).
+    fn resume_parked(&mut self) {
+        if self.cycles.is_some() || self.shared.stop.is_stopped() {
+            return;
+        }
+        let visible = self.shared.visible_hops.load(Ordering::Relaxed);
+        for ttl in Ttl::all().filter(|t| *t >= self.options.first_hop() && usize::from(t.get()) <= visible) {
+            if !self.running[slot(ttl)] {
+                self.running[slot(ttl)] = true;
+                self.workers += 1;
+                let worker = Worker {
+                    ttl,
+                    target: self.target,
+                    options: self.options,
+                    cycles: None,
+                    phase: Duration::ZERO,
+                    shared: Arc::clone(&self.shared),
+                    deps: self.deps.clone(),
+                };
+                worker.spawn(self.tx.clone());
             }
         }
     }
@@ -432,6 +491,17 @@ mod tests {
         assert_eq!(s.snapshot().hop(ttl(20)).stats().sent(), before);
         s.stop();
         wait_until("finish", || s.is_finished());
+    }
+
+    #[test]
+    fn workers_beyond_the_target_end_their_threads_in_a_live_trace() {
+        let s =
+            TraceSession::start(TARGET, Options::default(), deps(three_hop_route(), FakeResolver::default()));
+        wait_until("only the three hops up to the target running", || s.running_workers() == 3);
+        assert!(!s.is_finished());
+        s.stop();
+        wait_until("finish", || s.is_finished());
+        assert_eq!(s.running_workers(), 0);
     }
 
     #[test]
@@ -682,14 +752,14 @@ mod tests {
     }
 
     #[test]
-    fn hops_beyond_the_target_look_for_a_longer_path_once_a_second_at_any_interval() {
-        /// Virtual time that logs how long hop 20 sleeps.
+    fn hops_beyond_the_target_stop_waking_at_any_interval() {
+        /// Virtual time that counts how often hop 20 sleeps.
         #[derive(Default)]
-        struct Hop20Sleeps(VirtualClock, Mutex<Vec<Duration>>);
+        struct Hop20Sleeps(VirtualClock, AtomicUsize);
         impl Sleeper for Hop20Sleeps {
             fn sleep(&self, duration: Duration, stop: &StopSignal) {
                 if std::thread::current().name() == Some("probe ttl 20") {
-                    self.1.lock().unwrap().push(duration);
+                    self.1.fetch_add(1, Ordering::Relaxed);
                 }
                 self.0.sleep(duration, stop);
             }
@@ -700,13 +770,12 @@ mod tests {
         let sleeper = Arc::new(Hop20Sleeps::default());
         let d = SessionDeps { sleeper: sleeper.clone(), ..deps(three_hop_route(), FakeResolver::default()) };
         let s = TraceSession::start(TARGET, Options::new(0.1, 64, 128, false).unwrap(), d);
-        wait_until("target found", || s.snapshot().visible_hops() == 3);
-        sleeper.1.lock().unwrap().clear();
-        wait_until("hop 20 to wait a while", || sleeper.1.lock().unwrap().len() >= 10);
+        wait_until("only the hops up to the target running", || s.running_workers() == 3);
+        let before = sleeper.1.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(sleeper.1.load(Ordering::Relaxed), before, "hop 20 woke after the target was found");
         s.stop();
-        // The first sleeps may still belong to a probe sent before the target was found.
-        let sleeps = sleeper.1.lock().unwrap()[2..].to_vec();
-        assert!(sleeps.iter().all(|s| *s == SECOND), "{sleeps:?}");
+        wait_until("finish", || s.is_finished());
     }
 
     #[test]
