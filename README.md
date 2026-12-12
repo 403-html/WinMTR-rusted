@@ -31,7 +31,9 @@ have asked WinMTR for over the years.
 - **AS numbers per hop** (opt-in), like `mtr -z`: `AS13335 one.one.one.one`.
 - **Start at hop N.** For when you've met your own router enough times already.
 - **TCP mode** for hosts that drop pings: `-P 443` reaches the target over TCP,
-  while the routers on the way still answer pings.
+  while the routers on the way still answer pings. A firewall or load balancer that
+  answers the connection for the host shows up as the target, so the path can look
+  shorter than it is.
 - **Sharp on any display.** Scales to each monitor and remembers where you left the window.
 - **Bugs from 2003 fixed.** No negative ping times, no "Unable to get raw socket!",
   and no busy loop when the network is gone. Details in the [changelog](CHANGELOG.md).
