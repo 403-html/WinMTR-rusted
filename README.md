@@ -31,12 +31,16 @@ have asked WinMTR for over the years.
 - **AS numbers per hop** (opt-in), like `mtr -z`: `AS13335 one.one.one.one`.
 - **Start at hop N.** For when you've met your own router enough times already.
 - **TCP mode** for hosts that drop pings: `-P 443` reaches the target over TCP,
-  while the routers on the way still answer pings. A firewall or load balancer that
-  answers the connection for the host shows up as the target, so the path can look
-  shorter than it is.
+  while the routers on the way still answer pings.
+- **Jitter and StDev.** Double-click a hop for its standard deviation, jitter and
+  ping times to a tenth of a millisecond.
+- **Steady probing.** One probe per hop per interval on a fixed schedule, spread across
+  hops, so routers' rate limits don't show up as fake loss. The trace ends where a
+  router says the host is unreachable.
 - **Sharp on any display.** Scales to each monitor and remembers where you left the window.
 - **Bugs from 2003 fixed.** No negative ping times, no "Unable to get raw socket!",
-  and no busy loop when the network is gone. Details in the [changelog](CHANGELOG.md).
+  no busy loop when the network is gone, and Stop stops at once. Details in the
+  [changelog](CHANGELOG.md).
 - **One small exe**, for x64, x86 and ARM64. No installer, no runtime, no ads.
 
 ## Get it
@@ -55,7 +59,7 @@ WinMTR-cli -P 443 example.com        # host drops pings? reach it over TCP port 
 
 | Option | What it does |
 |---|---|
-| `-i`, `--interval SEC` | Time between pings (default 1.0) |
+| `-i`, `--interval SEC` | Time between pings (default 1.0, at least 0.1) |
 | `-s`, `--size BYTES` | Ping size (default 64) |
 | `-m`, `--maxLRU N` | Hosts kept in history (window only) |
 | `-n`, `--numeric` | Don't resolve names |
@@ -64,6 +68,9 @@ WinMTR-cli -P 443 example.com        # host drops pings? reach it over TCP port 
 | `-f`, `--first-ttl N` | Start at hop N |
 | `-P`, `--tcp-port N` | Also reach the host over TCP on port N, for hosts that drop pings |
 | `-c`, `--count N` | Pings per hop (`WinMTR-cli` only, default 10) |
+
+In TCP mode a firewall or load balancer that answers the connection for the host
+shows up as the target, so the path can look shorter than it is.
 
 ## Build
 

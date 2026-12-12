@@ -131,3 +131,5 @@ Features added after 1.0.0; the plan is in [ROADMAP.md](ROADMAP.md).
   Options "TCP port", `TCPPort` registry value, `-P`/`--tcp-port`. Off by default.
 - Per-monitor DPI scaling, and the main window's position, size and column widths
   kept in `HKCU\Software\WinMTR\Window` (upstream always opened at its default size).
+- Standard deviation and jitter per hop, and ping times to a tenth of a millisecond, in
+  Host properties. The table and exports keep upstream's whole-millisecond columns.
