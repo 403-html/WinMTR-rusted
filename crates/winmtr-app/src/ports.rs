@@ -3,7 +3,9 @@
 
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use winmtr_domain::outcome::ProbeOutcome;
@@ -44,7 +46,7 @@ pub trait TcpConnector: Send + Sync {
         port: u16,
         ttl: Ttl,
         timeout: Duration,
-        cancel: &std::sync::atomic::AtomicBool,
+        cancel: &AtomicBool,
     ) -> TcpOutcome;
 }
 
@@ -80,31 +82,63 @@ pub trait Sleeper: Send + Sync {
 }
 
 /// A stop request that wakes every waiting worker at once.
+///
+/// Waiting parks the thread instead of sharing a condition variable: on
+/// Windows, 30 timed waits on one `Mutex` + `Condvar` keep waking each other
+/// through the lock, hundreds of times per interval.
 #[derive(Debug, Default)]
 pub struct StopSignal {
-    stopped: Mutex<bool>,
-    changed: Condvar,
+    /// Set while `waiters` is locked, so no waiter can miss it.
+    stopped: AtomicBool,
+    /// The threads waiting now.
+    waiters: Mutex<Vec<Thread>>,
+    /// How often a waiting worker woke up.
+    #[cfg(test)]
+    wakeups: std::sync::atomic::AtomicUsize,
 }
 
 impl StopSignal {
     /// Sets the signal and wakes all waiters.
     pub fn stop(&self) {
-        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        self.changed.notify_all();
+        let waiters = self.waiters();
+        self.stopped.store(true, Ordering::Release);
+        for waiter in waiters.iter() {
+            waiter.unpark();
+        }
     }
 
     pub fn is_stopped(&self) -> bool {
-        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+        self.stopped.load(Ordering::Acquire)
     }
 
     /// Waits up to `duration` for the signal; true when it is set.
     pub fn wait(&self, duration: Duration) -> bool {
-        let guard = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
-        let (guard, _) = self
-            .changed
-            .wait_timeout_while(guard, duration, |stopped| !*stopped)
-            .unwrap_or_else(PoisonError::into_inner);
-        *guard
+        let started = Instant::now();
+        let me = thread::current();
+        let id = me.id();
+        {
+            let mut waiters = self.waiters();
+            if self.is_stopped() {
+                return true;
+            }
+            waiters.push(me);
+        }
+        // A park may end early for no reason, so wait out what is left.
+        while !self.is_stopped() {
+            let left = duration.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            thread::park_timeout(left);
+            #[cfg(test)]
+            self.wakeups.fetch_add(1, Ordering::Relaxed);
+        }
+        self.waiters().retain(|waiter| waiter.id() != id);
+        self.is_stopped()
+    }
+
+    fn waiters(&self) -> MutexGuard<'_, Vec<Thread>> {
+        self.waiters.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -165,4 +199,58 @@ pub trait FileSink {
     /// # Errors
     /// I/O errors from the file system.
     fn write(&self, path: &std::path::Path, contents: &str) -> std::io::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thirty_waiting_workers_wake_once_per_wait() {
+        // One worker per hop, each waiting out its own interval, as in a
+        // trace. Sharing one lock and condvar woke each of them hundreds of
+        // times per interval on Windows, at up to 20 % of a core.
+        const WORKERS: u32 = 30;
+        const WAITS: u32 = 10;
+        let signal = StopSignal::default();
+        let interval = Duration::from_millis(100);
+        std::thread::scope(|scope| {
+            for i in 0..WORKERS {
+                let signal = &signal;
+                scope.spawn(move || {
+                    let mut due = Instant::now() + interval * i / WORKERS;
+                    for _ in 0..WAITS {
+                        signal.wait(due.saturating_duration_since(Instant::now()));
+                        due += interval;
+                    }
+                });
+            }
+        });
+        let wakeups = signal.wakeups.load(Ordering::Relaxed);
+        let waits = usize::try_from(WORKERS * WAITS).unwrap();
+        assert!(wakeups <= waits * 2, "{wakeups} wakeups for {waits} waits");
+    }
+
+    #[test]
+    fn a_wait_without_a_stop_lasts_its_whole_duration() {
+        let signal = StopSignal::default();
+        let started = Instant::now();
+        assert!(!signal.wait(Duration::from_millis(50)));
+        assert!(started.elapsed() >= Duration::from_millis(50), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn stop_wakes_every_waiter_and_later_waits_return_at_once() {
+        let signal = StopSignal::default();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            let waiters: Vec<_> =
+                (0..30).map(|_| scope.spawn(|| signal.wait(Duration::from_secs(60)))).collect();
+            std::thread::sleep(Duration::from_millis(50));
+            signal.stop();
+            assert!(waiters.into_iter().all(|w| w.join().unwrap()));
+        });
+        assert!(signal.wait(Duration::from_secs(60)));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    }
 }

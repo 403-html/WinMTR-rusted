@@ -61,7 +61,8 @@ struct Shared {
     table: Mutex<Arc<HopTable>>,
 }
 
-/// How often a worker beyond the end of the path looks whether it grew.
+/// How often a worker beyond the end of the path looks whether it grew,
+/// whatever the interval: at 0.1 s, 20 idle hops would wake 200 times a second.
 const PARKED_RECHECK: Duration = Duration::from_secs(1);
 
 /// Hops start spread over one interval, but never over more than this.
@@ -191,7 +192,7 @@ impl Worker {
                 if self.cycles.is_some() {
                     break;
                 }
-                due = clock.now() + interval.min(PARKED_RECHECK);
+                due = clock.now() + PARKED_RECHECK;
                 continue;
             }
             sent += 1;
@@ -678,6 +679,34 @@ mod tests {
     fn stagger_never_spreads_wider_than_a_second() {
         let timed = timed_run(FakeNetwork::default(), Duration::ZERO, 60.0, 1);
         assert!(timed.sends_of(30)[0] < SECOND);
+    }
+
+    #[test]
+    fn hops_beyond_the_target_look_for_a_longer_path_once_a_second_at_any_interval() {
+        /// Virtual time that logs how long hop 20 sleeps.
+        #[derive(Default)]
+        struct Hop20Sleeps(VirtualClock, Mutex<Vec<Duration>>);
+        impl Sleeper for Hop20Sleeps {
+            fn sleep(&self, duration: Duration, stop: &StopSignal) {
+                if std::thread::current().name() == Some("probe ttl 20") {
+                    self.1.lock().unwrap().push(duration);
+                }
+                self.0.sleep(duration, stop);
+            }
+            fn now(&self) -> Instant {
+                self.0.now()
+            }
+        }
+        let sleeper = Arc::new(Hop20Sleeps::default());
+        let d = SessionDeps { sleeper: sleeper.clone(), ..deps(three_hop_route(), FakeResolver::default()) };
+        let s = TraceSession::start(TARGET, Options::new(0.1, 64, 128, false).unwrap(), d);
+        wait_until("target found", || s.snapshot().visible_hops() == 3);
+        sleeper.1.lock().unwrap().clear();
+        wait_until("hop 20 to wait a while", || sleeper.1.lock().unwrap().len() >= 10);
+        s.stop();
+        // The first sleeps may still belong to a probe sent before the target was found.
+        let sleeps = sleeper.1.lock().unwrap()[2..].to_vec();
+        assert!(sleeps.iter().all(|s| *s == SECOND), "{sleeps:?}");
     }
 
     #[test]
