@@ -220,12 +220,42 @@ impl Prober for TimedNetwork {
     }
 }
 
-/// A sleeper that returns immediately.
+/// A network where each TTL plays a script of outcomes, then repeats its last one.
+#[derive(Debug, Default)]
+pub struct ScriptedNetwork {
+    scripts: Mutex<HashMap<u8, std::collections::VecDeque<ProbeOutcome>>>,
+}
+
+impl ScriptedNetwork {
+    /// TTL `ttl` answers `outcome` `times` times, after what it was given before.
+    #[must_use]
+    pub fn then(self, ttl: u8, outcome: ProbeOutcome, times: usize) -> Self {
+        let mut scripts = self.scripts.lock().unwrap_or_else(PoisonError::into_inner);
+        scripts.entry(ttl).or_default().extend(std::iter::repeat_n(outcome, times));
+        drop(scripts);
+        self
+    }
+}
+
+impl Prober for ScriptedNetwork {
+    fn probe(&self, _target: IpAddr, ttl: Ttl, _size: u16, _timeout: Duration) -> ProbeOutcome {
+        std::thread::sleep(Duration::from_millis(1));
+        let mut scripts = self.scripts.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(script) = scripts.get_mut(&ttl.get()) else { return ProbeOutcome::NoReply };
+        if script.len() > 1 { script.pop_front() } else { script.front().copied() }
+            .unwrap_or(ProbeOutcome::NoReply)
+    }
+}
+
+/// A sleeper that returns almost at once.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoSleep;
 
 impl Sleeper for NoSleep {
-    fn sleep(&self, _duration: Duration, _stop: &StopSignal) {}
+    fn sleep(&self, _duration: Duration, _stop: &StopSignal) {
+        // Real time passes a little, so waiting loops do not spin.
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 use std::cell::RefCell;

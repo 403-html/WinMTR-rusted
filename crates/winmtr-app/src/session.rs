@@ -57,6 +57,9 @@ struct Shared {
     table: Mutex<HopTable>,
 }
 
+/// How often a worker beyond the end of the path looks whether it grew.
+const PARKED_RECHECK: Duration = Duration::from_secs(1);
+
 /// Hops start spread over one interval, but never over more than this.
 const MAX_STAGGER: Duration = Duration::from_secs(1);
 
@@ -173,11 +176,17 @@ impl Worker {
             if let Some(wait) = due.checked_duration_since(clock.now()).filter(|w| !w.is_zero()) {
                 self.deps.sleeper.sleep(wait, &self.shared.stop);
             }
-            if self.shared.stop.is_stopped()
-                || usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::SeqCst)
-                || self.cycles.is_some_and(|max| sent >= max)
-            {
+            if self.shared.stop.is_stopped() || self.cycles.is_some_and(|max| sent >= max) {
                 break;
+            }
+            if usize::from(self.ttl.get()) > self.shared.visible_hops.load(Ordering::SeqCst) {
+                // Beyond the target or the end of the path. A report run is
+                // done here; a live trace waits in case the path grows again.
+                if self.cycles.is_some() {
+                    break;
+                }
+                due = clock.now() + interval.min(PARKED_RECHECK);
+                continue;
             }
             sent += 1;
             let size = self.options.ping_size();
@@ -278,7 +287,9 @@ impl Aggregator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fakes::{FakeNetwork, FakeResolver, FakeTcp, FakeTxt, NoSleep, TimedNetwork, VirtualClock};
+    use crate::fakes::{
+        FakeNetwork, FakeResolver, FakeTcp, FakeTxt, NoSleep, ScriptedNetwork, TimedNetwork, VirtualClock,
+    };
     use std::time::Instant;
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
@@ -357,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn workers_beyond_the_target_exit_on_their_own() {
+    fn workers_beyond_the_target_stop_probing() {
         let s =
             TraceSession::start(TARGET, Options::default(), deps(three_hop_route(), FakeResolver::default()));
         wait_until("target found", || s.snapshot().visible_hops() == 3);
@@ -366,6 +377,30 @@ mod tests {
         let before = s.snapshot().hop(ttl(20)).stats().sent();
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(s.snapshot().hop(ttl(20)).stats().sent(), before);
+        s.stop();
+        wait_until("finish", || s.is_finished());
+    }
+
+    #[test]
+    fn hops_beyond_a_passing_path_end_resume_when_it_lifts() {
+        use winmtr_domain::outcome::IcmpError;
+        let router = |a: [u8; 4]| ProbeOutcome::Reply { from: IpAddr::from(a), rtt_ms: 1 };
+        let unreachable = ProbeOutcome::Error {
+            err: IcmpError::DestinationNetUnreachable,
+            from: Some(IpAddr::from([10, 0, 0, 2])),
+        };
+        // Hop 2 has no route for a while: hops 3+ are beyond the path's end.
+        let net = ScriptedNetwork::default()
+            .then(1, router([10, 0, 0, 1]), 1)
+            .then(2, unreachable, 30)
+            .then(2, router([10, 0, 0, 2]), 1)
+            .then(3, ProbeOutcome::NoReply, 3)
+            .then(3, ProbeOutcome::Reply { from: TARGET, rtt_ms: 9 }, 1);
+        let d =
+            SessionDeps { prober: Arc::new(net), ..deps(FakeNetwork::default(), FakeResolver::default()) };
+        let s = TraceSession::start(TARGET, Options::default(), d);
+        wait_until("target at hop 3", || s.snapshot().hop(ttl(3)).address() == Some(TARGET));
+        assert_eq!(s.snapshot().visible_hops(), 3);
         s.stop();
         wait_until("finish", || s.is_finished());
     }
