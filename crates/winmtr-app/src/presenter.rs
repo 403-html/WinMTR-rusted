@@ -58,6 +58,8 @@ pub struct MainPresenter {
     table: Arc<HopTable>,
     rows: Vec<[String; 9]>,
     ticks: u32,
+    /// The window is gone: nothing may be drawn on it any more.
+    closed: bool,
     /// Temporary status text (upstream "Resolving host %s...").
     status_override: Option<String>,
 }
@@ -77,6 +79,7 @@ impl MainPresenter {
             table: Arc::new(HopTable::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED))),
             rows: Vec::new(),
             ticks: 0,
+            closed: false,
             status_override: None,
         };
         presenter.show_history();
@@ -258,7 +261,10 @@ impl MainPresenter {
                 }
                 self.refresh_rows();
             }
-            Some(Effect::CloseWindow) => self.deps.view.close(),
+            Some(Effect::CloseWindow) => {
+                self.closed = true;
+                self.deps.view.close();
+            }
             None => {}
         }
         if changed {
@@ -295,6 +301,9 @@ impl MainPresenter {
     }
 
     fn render(&self) {
+        if self.closed {
+            return;
+        }
         let c = self.state.controls();
         self.deps.view.render(&MainViewModel {
             start_label: c.start_label,

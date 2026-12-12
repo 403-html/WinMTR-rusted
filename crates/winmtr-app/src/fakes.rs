@@ -346,6 +346,8 @@ impl RecordingView {
 
 impl MainView for RecordingView {
     fn render(&self, model: &MainViewModel) {
+        // The real window is gone once closed: drawing on it then aborts.
+        assert!(!*self.closed.borrow(), "rendered after the window was closed");
         self.models.borrow_mut().push(model.clone());
     }
     fn show_history(&self, entries: &[String]) {
