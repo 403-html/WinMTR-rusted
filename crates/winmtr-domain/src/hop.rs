@@ -20,6 +20,11 @@ pub struct HopStats {
     last_us: u32,
     best_us: u32,
     worst_us: u32,
+    /// Sum of squared RTTs, for the standard deviation (exact in integers).
+    total_sq_us: u128,
+    /// Sum and largest of |rtt - previous rtt| over consecutive answers.
+    jitter_total_us: u64,
+    jitter_max_us: u32,
 }
 
 impl HopStats {
@@ -30,6 +35,12 @@ impl HopStats {
 
     /// A probe was answered after `rtt_us` (upstream `SetLast`, `SetBest`, `AddReturned`).
     pub fn record_reply(&mut self, rtt_us: u32) {
+        if self.received > 0 {
+            let jitter = rtt_us.abs_diff(self.last_us);
+            self.jitter_total_us = self.jitter_total_us.saturating_add(u64::from(jitter));
+            self.jitter_max_us = self.jitter_max_us.max(jitter);
+        }
+        self.total_sq_us = self.total_sq_us.saturating_add(u128::from(rtt_us).pow(2));
         self.last_us = rtt_us;
         self.total_us = self.total_us.saturating_add(u64::from(rtt_us));
         if self.received == 0 || rtt_us < self.best_us {
@@ -60,6 +71,30 @@ impl HopStats {
             return 0;
         }
         u32::try_from(self.total_us / u64::from(self.received)).unwrap_or(u32::MAX)
+    }
+
+    /// Sample standard deviation of the answered probes; 0 below two answers.
+    pub fn stdev_us(&self) -> u32 {
+        let n = u128::from(self.received);
+        if n < 2 {
+            return 0;
+        }
+        let sum = u128::from(self.total_us);
+        let spread = (n * self.total_sq_us).saturating_sub(sum * sum) / (n * (n - 1));
+        u32::try_from(spread.isqrt()).unwrap_or(u32::MAX)
+    }
+
+    /// Mean change between consecutive answers (mtr's Javg); 0 below two answers.
+    pub fn jitter_avg_us(&self) -> u32 {
+        if self.received < 2 {
+            return 0;
+        }
+        u32::try_from(self.jitter_total_us / u64::from(self.received - 1)).unwrap_or(u32::MAX)
+    }
+
+    /// Largest change between consecutive answers (mtr's Jmax).
+    pub fn jitter_max_us(&self) -> u32 {
+        self.jitter_max_us
     }
 
     pub fn last_ms(&self) -> u32 {
@@ -199,6 +234,27 @@ mod tests {
         }
         // Whole-millisecond samples (1 and 2) averaged to 1; the true mean is 2.05 ms.
         assert_eq!(s.avg_ms(), 2);
+    }
+
+    #[test]
+    fn standard_deviation_is_the_sample_one() {
+        let s = stats_after(&[Some(10), Some(20), None, Some(30)]);
+        assert_eq!(s.stdev_us(), 10_000);
+        assert_eq!(stats_after(&[Some(10), Some(10)]).stdev_us(), 0);
+    }
+
+    #[test]
+    fn standard_deviation_needs_two_answers() {
+        assert_eq!(stats_after(&[Some(10)]).stdev_us(), 0);
+        assert_eq!(HopStats::default().stdev_us(), 0);
+    }
+
+    #[test]
+    fn jitter_is_the_change_between_consecutive_answers() {
+        // Like mtr's Javg and Jmax; a lost probe in between does not reset it.
+        let s = stats_after(&[Some(10), Some(30), None, Some(20)]);
+        assert_eq!((s.jitter_avg_us(), s.jitter_max_us()), (15_000, 20_000));
+        assert_eq!(stats_after(&[Some(10)]).jitter_avg_us(), 0);
     }
 
     #[test]

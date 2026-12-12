@@ -17,6 +17,9 @@ pub struct HostProperties {
     pub best: String,
     pub average: String,
     pub worst: String,
+    pub stdev: String,
+    pub jitter_avg: String,
+    pub jitter_max: String,
 }
 
 impl HostProperties {
@@ -34,6 +37,9 @@ impl HostProperties {
                 best: ms(0),
                 average: ms(0),
                 worst: ms(0),
+                stdev: ms(0),
+                jitter_avg: ms(0),
+                jitter_max: ms(0),
             };
         };
         let s = hop.stats();
@@ -52,6 +58,9 @@ impl HostProperties {
             best: ms(s.best_us()),
             average: ms(s.avg_us()),
             worst: ms(s.worst_us()),
+            stdev: ms(s.stdev_us()),
+            jitter_avg: ms(s.jitter_avg_us()),
+            jitter_max: ms(s.jitter_max_us()),
         }
     }
 }
@@ -89,6 +98,9 @@ mod tests {
                 best: "3.0".into(),
                 average: "5.5".into(),
                 worst: "8.0".into(),
+                stdev: "3.5".into(),
+                jitter_avg: "5.0".into(),
+                jitter_max: "5.0".into(),
             }
         );
     }
@@ -103,6 +115,20 @@ mod tests {
         assert_eq!(
             (p.last.as_str(), p.best.as_str(), p.average.as_str(), p.worst.as_str()),
             ("1.2", "0.4", "0.8", "1.2")
+        );
+    }
+
+    #[test]
+    fn spread_of_times_shows_standard_deviation_and_jitter() {
+        let (mut t, ttl) = table();
+        let from = IpAddr::from([10, 0, 0, 1]);
+        for us in [10_000, 30_000, 20_000] {
+            t.record(ttl, ProbeOutcome::Reply { from, rtt_us: us });
+        }
+        let p = HostProperties::from_hop(t.hop(ttl));
+        assert_eq!(
+            (p.stdev.as_str(), p.jitter_avg.as_str(), p.jitter_max.as_str()),
+            ("10.0", "15.0", "20.0")
         );
     }
 
