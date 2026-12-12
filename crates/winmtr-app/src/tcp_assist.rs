@@ -28,7 +28,7 @@ use crate::threads;
 pub fn decide(target: IpAddr, icmp: Option<ProbeOutcome>, tcp: Option<TcpOutcome>) -> Option<ProbeOutcome> {
     match (icmp, tcp) {
         (Some(reply @ ProbeOutcome::Reply { .. }), _) => Some(reply),
-        (_, Some(TcpOutcome::Reached { rtt_ms })) => Some(ProbeOutcome::Reply { from: target, rtt_ms }),
+        (_, Some(TcpOutcome::Reached { rtt_us })) => Some(ProbeOutcome::Reply { from: target, rtt_us }),
         (Some(icmp), Some(TcpOutcome::NoAnswer)) => Some(icmp),
         _ => None,
     }
@@ -81,17 +81,17 @@ mod tests {
 
     const TARGET: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(8, 8, 8, 8));
     const ROUTER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1));
-    const REACHED: TcpOutcome = TcpOutcome::Reached { rtt_ms: 12 };
+    const REACHED: TcpOutcome = TcpOutcome::Reached { rtt_us: 12_000 };
 
     #[test]
     fn a_router_answering_icmp_settles_it_alone() {
-        let icmp = ProbeOutcome::Reply { from: ROUTER, rtt_ms: 3 };
+        let icmp = ProbeOutcome::Reply { from: ROUTER, rtt_us: 3_000 };
         assert_eq!(decide(TARGET, Some(icmp), None), Some(icmp));
     }
 
     #[test]
     fn the_target_reached_over_tcp_counts_when_it_drops_pings() {
-        let reached = Some(ProbeOutcome::Reply { from: TARGET, rtt_ms: 12 });
+        let reached = Some(ProbeOutcome::Reply { from: TARGET, rtt_us: 12_000 });
         assert_eq!(decide(TARGET, None, Some(REACHED)), reached);
         assert_eq!(decide(TARGET, Some(ProbeOutcome::NoReply), Some(REACHED)), reached);
         let err = ProbeOutcome::error(IcmpError::DestinationHostUnreachable);
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn a_target_answering_pings_needs_no_tcp() {
-        let echo = ProbeOutcome::Reply { from: TARGET, rtt_ms: 10 };
+        let echo = ProbeOutcome::Reply { from: TARGET, rtt_us: 10_000 };
         assert_eq!(decide(TARGET, Some(echo), None), Some(echo));
     }
 
@@ -115,7 +115,7 @@ mod tests {
     struct InstantRouter;
     impl Prober for InstantRouter {
         fn probe(&self, _: IpAddr, _: Ttl, _: u16, _: Duration) -> ProbeOutcome {
-            ProbeOutcome::Reply { from: ROUTER, rtt_ms: 1 }
+            ProbeOutcome::Reply { from: ROUTER, rtt_us: 1_000 }
         }
     }
 
@@ -160,7 +160,7 @@ mod tests {
         let tcp = Arc::new(Threads::default());
         let (p, t): (Arc<dyn Prober>, Arc<dyn TcpConnector>) = (icmp.clone(), tcp.clone());
         let outcome = probe(&p, &t, TARGET, 443, Ttl::new(7).unwrap(), 64, Duration::from_secs(5));
-        assert_eq!(outcome, ProbeOutcome::Reply { from: TARGET, rtt_ms: 12 });
+        assert_eq!(outcome, ProbeOutcome::Reply { from: TARGET, rtt_us: 12_000 });
         assert_eq!(tcp.0.lock().unwrap()[0].0, std::thread::current().id());
         // The echo thread may still be starting; it ends on its own.
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -178,7 +178,7 @@ mod tests {
         let started = Instant::now();
         let ttl = Ttl::new(1).unwrap();
         let outcome = probe(&icmp, &tcp, TARGET, 443, ttl, 64, Duration::from_secs(5));
-        assert_eq!(outcome, ProbeOutcome::Reply { from: ROUTER, rtt_ms: 1 });
+        assert_eq!(outcome, ProbeOutcome::Reply { from: ROUTER, rtt_us: 1_000 });
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(cancelled.recv_timeout(Duration::from_secs(2)), Ok(true));
     }

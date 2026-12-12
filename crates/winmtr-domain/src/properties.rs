@@ -21,7 +21,7 @@ pub struct HostProperties {
 
 impl HostProperties {
     pub fn from_hop(hop: &Hop) -> Self {
-        let ms = |v: u32| format!("{:.1}", f64::from(v));
+        let ms = |us: u32| format!("{:.1}", f64::from(us) / 1000.0);
         let Some(addr) = hop.address() else {
             return Self {
                 name: String::new(),
@@ -48,10 +48,10 @@ impl HostProperties {
             loss: s.loss_percent().to_string(),
             sent: s.sent().to_string(),
             received: s.received().to_string(),
-            last: ms(s.last_ms()),
-            best: ms(s.best_ms()),
-            average: ms(s.avg_ms()),
-            worst: ms(s.worst_ms()),
+            last: ms(s.last_us()),
+            best: ms(s.best_us()),
+            average: ms(s.avg_us()),
+            worst: ms(s.worst_us()),
         }
     }
 }
@@ -71,9 +71,9 @@ mod tests {
     fn alive_hop_shows_name_ip_and_one_decimal_times() {
         let (mut t, ttl) = table();
         let from = IpAddr::from([10, 0, 0, 1]);
-        t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 3 });
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 3_000 });
         t.record(ttl, ProbeOutcome::NoReply);
-        t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 8 });
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 8_000 });
         t.set_label(ttl, "gw.example");
         let p = HostProperties::from_hop(t.hop(ttl));
         assert_eq!(
@@ -87,9 +87,22 @@ mod tests {
                 received: "2".into(),
                 last: "8.0".into(),
                 best: "3.0".into(),
-                average: "5.0".into(),
+                average: "5.5".into(),
                 worst: "8.0".into(),
             }
+        );
+    }
+
+    #[test]
+    fn times_show_tenths_of_a_millisecond() {
+        let (mut t, ttl) = table();
+        let from = IpAddr::from([10, 0, 0, 1]);
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 420 });
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 1_250 });
+        let p = HostProperties::from_hop(t.hop(ttl));
+        assert_eq!(
+            (p.last.as_str(), p.best.as_str(), p.average.as_str(), p.worst.as_str()),
+            ("1.2", "0.4", "0.8", "1.2")
         );
     }
 

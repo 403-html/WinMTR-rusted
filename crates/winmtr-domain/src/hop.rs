@@ -10,15 +10,16 @@ use crate::untrusted;
 /// The longest DNS name, in characters.
 const MAX_LABEL_CHARS: usize = 253;
 
-/// Round-trip statistics for one hop, in whole milliseconds as upstream.
+/// Round-trip statistics for one hop. Times are kept in microseconds and
+/// shown in whole milliseconds, truncated, as upstream.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HopStats {
     sent: u32,
     received: u32,
-    total_ms: u64,
-    last_ms: u32,
-    best_ms: u32,
-    worst_ms: u32,
+    total_us: u64,
+    last_us: u32,
+    best_us: u32,
+    worst_us: u32,
 }
 
 impl HopStats {
@@ -27,14 +28,14 @@ impl HopStats {
         self.sent = self.sent.saturating_add(1);
     }
 
-    /// A probe was answered with `rtt_ms` (upstream `SetLast`, `SetBest`, `AddReturned`).
-    pub fn record_reply(&mut self, rtt_ms: u32) {
-        self.last_ms = rtt_ms;
-        self.total_ms = self.total_ms.saturating_add(u64::from(rtt_ms));
-        if self.received == 0 || rtt_ms < self.best_ms {
-            self.best_ms = rtt_ms;
+    /// A probe was answered after `rtt_us` (upstream `SetLast`, `SetBest`, `AddReturned`).
+    pub fn record_reply(&mut self, rtt_us: u32) {
+        self.last_us = rtt_us;
+        self.total_us = self.total_us.saturating_add(u64::from(rtt_us));
+        if self.received == 0 || rtt_us < self.best_us {
+            self.best_us = rtt_us;
         }
-        self.worst_ms = self.worst_ms.max(rtt_ms);
+        self.worst_us = self.worst_us.max(rtt_us);
         self.received = self.received.saturating_add(1);
     }
 
@@ -44,22 +45,35 @@ impl HopStats {
     pub fn received(&self) -> u32 {
         self.received
     }
-    pub fn last_ms(&self) -> u32 {
-        self.last_ms
+    pub fn last_us(&self) -> u32 {
+        self.last_us
     }
-    pub fn best_ms(&self) -> u32 {
-        self.best_ms
+    pub fn best_us(&self) -> u32 {
+        self.best_us
     }
-    pub fn worst_ms(&self) -> u32 {
-        self.worst_ms
+    pub fn worst_us(&self) -> u32 {
+        self.worst_us
     }
-
-    /// Integer average (upstream `GetAvg`): `total / received`, 0 when nothing came back.
-    pub fn avg_ms(&self) -> u32 {
+    /// Mean of the answered probes, 0 when nothing came back.
+    pub fn avg_us(&self) -> u32 {
         if self.received == 0 {
             return 0;
         }
-        u32::try_from(self.total_ms / u64::from(self.received)).unwrap_or(u32::MAX)
+        u32::try_from(self.total_us / u64::from(self.received)).unwrap_or(u32::MAX)
+    }
+
+    pub fn last_ms(&self) -> u32 {
+        self.last_us / 1000
+    }
+    pub fn best_ms(&self) -> u32 {
+        self.best_us / 1000
+    }
+    pub fn worst_ms(&self) -> u32 {
+        self.worst_us / 1000
+    }
+    /// Integer average (upstream `GetAvg`), now over microseconds: 0 when nothing came back.
+    pub fn avg_ms(&self) -> u32 {
+        self.avg_us() / 1000
     }
 
     /// Integer loss (upstream `GetPercent`): `100 - 100 * received / sent`, 0 when nothing sent.
@@ -158,11 +172,33 @@ mod tests {
         let mut s = HopStats::default();
         for r in replies {
             s.record_sent();
-            if let Some(rtt) = r {
-                s.record_reply(*rtt);
+            if let Some(rtt_ms) = r {
+                s.record_reply(rtt_ms * 1000);
             }
         }
         s
+    }
+
+    #[test]
+    fn sub_millisecond_replies_keep_their_microseconds() {
+        let mut s = HopStats::default();
+        for us in [400, 600] {
+            s.record_sent();
+            s.record_reply(us);
+        }
+        assert_eq!((s.last_us(), s.best_us(), s.worst_us(), s.avg_us()), (600, 400, 600, 500));
+        assert_eq!((s.last_ms(), s.avg_ms()), (0, 0));
+    }
+
+    #[test]
+    fn average_is_taken_over_microseconds_then_truncated() {
+        let mut s = HopStats::default();
+        for us in [1_500, 2_600] {
+            s.record_sent();
+            s.record_reply(us);
+        }
+        // Whole-millisecond samples (1 and 2) averaged to 1; the true mean is 2.05 ms.
+        assert_eq!(s.avg_ms(), 2);
     }
 
     #[test]
@@ -222,8 +258,8 @@ mod tests {
     fn counters_saturate_instead_of_wrapping() {
         let mut s = HopStats { sent: u32::MAX, received: u32::MAX - 1, ..HopStats::default() };
         s.record_sent();
-        s.record_reply(5);
-        s.record_reply(5);
+        s.record_reply(5_000);
+        s.record_reply(5_000);
         assert_eq!((s.sent(), s.received()), (u32::MAX, u32::MAX));
         assert_eq!(s.loss_percent(), 0);
     }

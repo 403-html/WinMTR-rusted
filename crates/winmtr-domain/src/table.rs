@@ -73,8 +73,8 @@ impl HopTable {
         let hop = &mut self.hops[ttl.index()];
         hop.stats_mut().record_sent();
         match outcome {
-            ProbeOutcome::Reply { from, rtt_ms } => {
-                hop.stats_mut().record_reply(rtt_ms);
+            ProbeOutcome::Reply { from, rtt_us } => {
+                hop.stats_mut().record_reply(rtt_us);
                 hop.discover_address(from);
                 hop.set_last_error(None);
             }
@@ -133,7 +133,7 @@ mod tests {
     }
 
     fn reply(a: [u8; 4], rtt_ms: u32) -> ProbeOutcome {
-        ProbeOutcome::Reply { from: IpAddr::from(a), rtt_ms }
+        ProbeOutcome::Reply { from: IpAddr::from(a), rtt_us: rtt_ms * 1000 }
     }
 
     #[test]
@@ -239,9 +239,9 @@ mod tests {
         let mut t = HopTable::new(target);
         t.record(
             ttl(1),
-            ProbeOutcome::Reply { from: IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, 1]), rtt_ms: 1 },
+            ProbeOutcome::Reply { from: IpAddr::from([0xfe80, 0, 0, 0, 0, 0, 0, 1]), rtt_us: 1_000 },
         );
-        t.record(ttl(2), ProbeOutcome::Reply { from: target, rtt_ms: 9 });
+        t.record(ttl(2), ProbeOutcome::Reply { from: target, rtt_us: 9_000 });
         assert_eq!(t.visible_hops(), 2);
     }
 

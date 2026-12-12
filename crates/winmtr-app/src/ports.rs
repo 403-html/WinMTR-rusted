@@ -28,9 +28,9 @@ pub trait Prober: Send + Sync {
 /// What a TCP connection attempt found out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TcpOutcome {
-    /// The target accepted or refused the connection after `rtt_ms`: either
-    /// way it was reached.
-    Reached { rtt_ms: u32 },
+    /// The target accepted or refused the connection after `rtt_us`
+    /// microseconds: either way it was reached.
+    Reached { rtt_us: u32 },
     /// No answer before the timeout, or the attempt failed.
     NoAnswer,
 }

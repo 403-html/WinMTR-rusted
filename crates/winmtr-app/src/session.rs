@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn hops_beyond_a_passing_path_end_resume_when_it_lifts() {
         use winmtr_domain::outcome::IcmpError;
-        let router = |a: [u8; 4]| ProbeOutcome::Reply { from: IpAddr::from(a), rtt_ms: 1 };
+        let router = |a: [u8; 4]| ProbeOutcome::Reply { from: IpAddr::from(a), rtt_us: 1_000 };
         let unreachable = ProbeOutcome::Error {
             err: IcmpError::DestinationNetUnreachable,
             from: Some(IpAddr::from([10, 0, 0, 2])),
@@ -441,7 +441,7 @@ mod tests {
             .then(2, unreachable, 30)
             .then(2, router([10, 0, 0, 2]), 1)
             .then(3, ProbeOutcome::NoReply, 3)
-            .then(3, ProbeOutcome::Reply { from: TARGET, rtt_ms: 9 }, 1);
+            .then(3, ProbeOutcome::Reply { from: TARGET, rtt_us: 9_000 }, 1);
         let d =
             SessionDeps { prober: Arc::new(net), ..deps(FakeNetwork::default(), FakeResolver::default()) };
         let s = TraceSession::start(TARGET, Options::default(), d);

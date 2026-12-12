@@ -27,7 +27,10 @@ impl FakeNetwork {
         for ttl in Ttl::all() {
             let i = usize::from(ttl.get() - 1).min(hops.len().saturating_sub(1));
             if let Some((addr, rtt_ms)) = hops.get(i) {
-                by_ttl.insert(ttl.get(), ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_ms: *rtt_ms });
+                by_ttl.insert(
+                    ttl.get(),
+                    ProbeOutcome::Reply { from: IpAddr::from(*addr), rtt_us: rtt_ms * 1000 },
+                );
             }
         }
         Self { by_ttl, no_ipv6: false }
@@ -86,7 +89,7 @@ impl TcpConnector for FakeTcp {
         self.ports.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(port);
         self.ttls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(ttl.get());
         match self.reached_at {
-            Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_ms },
+            Some((at, rtt_ms)) if ttl.get() >= at => TcpOutcome::Reached { rtt_us: rtt_ms * 1000 },
             _ => TcpOutcome::NoAnswer,
         }
     }

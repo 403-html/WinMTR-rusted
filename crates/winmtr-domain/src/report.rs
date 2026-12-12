@@ -173,8 +173,8 @@ mod tests {
         let mut t = HopTable::new(IpAddr::from([1, 1, 1, 1]));
         let ttl = Ttl::new(1).unwrap();
         let from = IpAddr::from([10, 0, 0, 1]);
-        t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 4 });
-        t.record(ttl, ProbeOutcome::Reply { from, rtt_ms: 8 });
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 4_000 });
+        t.record(ttl, ProbeOutcome::Reply { from, rtt_us: 8_000 });
         let row = ReportRow::from_hop(t.hop(ttl));
         assert_eq!(
             row,

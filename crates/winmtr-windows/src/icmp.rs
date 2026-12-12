@@ -14,7 +14,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 
 use winmtr_app::ports::Prober;
 use winmtr_domain::options::MAX_PING_SIZE;
-use winmtr_domain::outcome::{ProbeOutcome, bounded_rtt_ms};
+use winmtr_domain::outcome::{ProbeOutcome, bounded_rtt_us};
 use winmtr_domain::table::Ttl;
 
 use crate::icmp_status::{StatusKind, classify, classify_failure};
@@ -90,7 +90,7 @@ impl IcmpProber {
         let from = IpAddr::V4(Ipv4Addr::from(echo.Address.to_ne_bytes()));
         match classify(echo.Status) {
             StatusKind::Answer => {
-                ProbeOutcome::Reply { from, rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed) }
+                ProbeOutcome::Reply { from, rtt_us: bounded_rtt_us(echo.RoundTripTime, elapsed) }
             }
             // The address is the router that sent the error.
             StatusKind::Error(err) => ProbeOutcome::Error { err, from: Some(from) },
@@ -140,7 +140,7 @@ impl IcmpProber {
         let from = IpAddr::V6(sockaddr::ipv6_from_words(words));
         match classify(echo.Status) {
             StatusKind::Answer => {
-                ProbeOutcome::Reply { from, rtt_ms: bounded_rtt_ms(echo.RoundTripTime, elapsed) }
+                ProbeOutcome::Reply { from, rtt_us: bounded_rtt_us(echo.RoundTripTime, elapsed) }
             }
             StatusKind::Error(err) => ProbeOutcome::Error { err, from: Some(from) },
         }

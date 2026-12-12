@@ -51,7 +51,8 @@ fn as_bytes<T>(value: &T) -> &[u8] {
 }
 
 /// Starts a non-blocking connect; `None` if the socket could not be set up.
-fn start(target: IpAddr, port: u16, ttl: Ttl, timeout: Duration) -> Option<Socket> {
+/// Also returns when the SYN went out, so socket setup is not timed.
+fn start(target: IpAddr, port: u16, ttl: Ttl, timeout: Duration) -> Option<(Socket, Instant)> {
     let ttl = i32::from(ttl.get());
     let family = if target.is_ipv4() { AF_INET } else { AF_INET6 };
     // SAFETY: plain socket creation; the handle is owned by `Socket` from here on.
@@ -91,6 +92,7 @@ fn start(target: IpAddr, port: u16, ttl: Ttl, timeout: Duration) -> Option<Socke
             None,
         );
     }
+    let sent = Instant::now();
     let result = match target {
         IpAddr::V4(v4) => {
             let addr = SOCKADDR_IN { sin_port: port.to_be(), ..sockaddr::v4(v4) };
@@ -106,7 +108,7 @@ fn start(target: IpAddr, port: u16, ttl: Ttl, timeout: Duration) -> Option<Socke
     // A non-blocking connect returns SOCKET_ERROR (WSAEWOULDBLOCK) while pending;
     // anything else surfaces through select below.
     let _ = result;
-    Some(socket)
+    Some((socket, sent))
 }
 
 fn len<T>() -> i32 {
@@ -146,8 +148,7 @@ impl TcpConnector for TcpProber {
         cancel: &AtomicBool,
     ) -> TcpOutcome {
         ensure_winsock();
-        let started = Instant::now();
-        let Some(socket) = start(target, port, ttl, timeout) else { return TcpOutcome::NoAnswer };
+        let Some((socket, started)) = start(target, port, ttl, timeout) else { return TcpOutcome::NoAnswer };
         while !cancel.load(Ordering::SeqCst) {
             let left = timeout.saturating_sub(started.elapsed());
             if left.is_zero() {
@@ -163,15 +164,15 @@ impl TcpConnector for TcpProber {
             if ready < 0 {
                 break;
             }
-            let rtt_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let rtt_us = u32::try_from(started.elapsed().as_micros()).unwrap_or(u32::MAX);
             if writable.fd_count > 0 {
-                return TcpOutcome::Reached { rtt_ms }; // SYN-ACK: the port is open
+                return TcpOutcome::Reached { rtt_us }; // SYN-ACK: the port is open
             }
             if failed.fd_count > 0 {
                 // A reset means the target itself answered: it is reachable,
                 // only that port is closed.
                 return if pending_error(&socket) == WSAECONNREFUSED.0 {
-                    TcpOutcome::Reached { rtt_ms }
+                    TcpOutcome::Reached { rtt_us }
                 } else {
                     TcpOutcome::NoAnswer
                 };
@@ -212,7 +213,7 @@ mod tests {
     fn a_closed_port_still_means_the_host_was_reached_without_retry_delay() {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // now closed
         let outcome = attempt(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
-        assert!(matches!(outcome, TcpOutcome::Reached { rtt_ms } if rtt_ms < 500), "{outcome:?}");
+        assert!(matches!(outcome, TcpOutcome::Reached { rtt_us } if rtt_us < 500_000), "{outcome:?}");
     }
 
     #[test]
