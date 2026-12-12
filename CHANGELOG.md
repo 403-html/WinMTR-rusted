@@ -6,6 +6,10 @@ and are independent of upstream WinMTR's version numbers; see
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-12
+
+No more crash on close, and less than half the threads while tracing.
+
 ### Changed
 - Hops beyond the target no longer keep a thread waiting: their threads end, and start
   again as soon as the path grows. A trace to a 7-hop target runs 7 probe
@@ -191,7 +195,8 @@ First release of the Rust port of WinMTR v0.92, at 1:1 feature parity with it.
 - "Clear History" removes every entry (upstream could leave some behind).
 - Appnor ads and links are replaced by credits to the original authors.
 
-[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/403-html/WinMTR-rusted/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/403-html/WinMTR-rusted/compare/v1.2.3...v1.3.0
