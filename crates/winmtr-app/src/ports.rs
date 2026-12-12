@@ -4,7 +4,7 @@
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
@@ -72,6 +72,11 @@ pub trait TxtLookup: Send + Sync {
 pub trait Sleeper: Send + Sync {
     /// Waits `duration`, or less once `stop` is set.
     fn sleep(&self, duration: Duration, stop: &StopSignal);
+
+    /// The clock probes are scheduled by.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 /// A stop request that wakes every waiting worker at once.

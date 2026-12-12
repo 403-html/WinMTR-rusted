@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use winmtr_domain::outcome::ProbeOutcome;
 use winmtr_domain::table::Ttl;
@@ -145,6 +146,77 @@ impl TxtLookup for FakeTxt {
     fn txt(&self, name: &str) -> Vec<String> {
         self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(name.to_owned());
         self.records.get(name).cloned().unwrap_or_default()
+    }
+}
+
+/// Virtual time with one timeline per thread: only that thread's sleeps and
+/// [`advance`](Self::advance) calls move it. Workers run independently, so
+/// this gives each worker exact, repeatable timing.
+#[derive(Debug)]
+pub struct VirtualClock {
+    base: Instant,
+    per_thread: Mutex<HashMap<std::thread::ThreadId, Duration>>,
+}
+
+impl Default for VirtualClock {
+    fn default() -> Self {
+        Self { base: Instant::now(), per_thread: Mutex::default() }
+    }
+}
+
+impl VirtualClock {
+    /// Moves the calling thread's time forward.
+    pub fn advance(&self, d: Duration) {
+        let mut map = self.per_thread.lock().unwrap_or_else(PoisonError::into_inner);
+        *map.entry(std::thread::current().id()).or_default() += d;
+    }
+
+    /// The calling thread's virtual time since the clock was made.
+    pub fn elapsed(&self) -> Duration {
+        let map = self.per_thread.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(&std::thread::current().id()).copied().unwrap_or_default()
+    }
+}
+
+impl Sleeper for VirtualClock {
+    fn sleep(&self, duration: Duration, _stop: &StopSignal) {
+        self.advance(duration);
+        // Real time passes a little too, so other threads get to run.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    fn now(&self) -> Instant {
+        self.base + self.elapsed()
+    }
+}
+
+/// A [`FakeNetwork`] whose probes take `takes` of virtual time; records when
+/// (in the sending thread's virtual time) each TTL sent.
+#[derive(Debug)]
+pub struct TimedNetwork {
+    pub clock: Arc<VirtualClock>,
+    pub net: FakeNetwork,
+    pub takes: Duration,
+    pub sends: Mutex<Vec<(u8, Duration)>>,
+}
+
+impl TimedNetwork {
+    pub fn new(clock: Arc<VirtualClock>, net: FakeNetwork, takes: Duration) -> Self {
+        Self { clock, net, takes, sends: Mutex::default() }
+    }
+
+    /// Send times of one TTL, in order.
+    pub fn sends_of(&self, ttl: u8) -> Vec<Duration> {
+        let sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
+        sends.iter().filter(|(t, _)| *t == ttl).map(|(_, at)| *at).collect()
+    }
+}
+
+impl Prober for TimedNetwork {
+    fn probe(&self, target: IpAddr, ttl: Ttl, size: u16, timeout: Duration) -> ProbeOutcome {
+        self.sends.lock().unwrap_or_else(PoisonError::into_inner).push((ttl.get(), self.clock.elapsed()));
+        self.clock.advance(self.takes);
+        self.net.probe(target, ttl, size, timeout)
     }
 }
 
